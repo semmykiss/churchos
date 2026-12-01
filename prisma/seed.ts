@@ -132,6 +132,7 @@ const SINGLE_ADULTS: SeedPerson[] = [
   { first: "Rosa", last: "Madaki", email: "rosa.m@demo.mail", phone: "+2347031234620", bd: "1953-09-30", gender: "f", stage: "member", member: "member", joined: "2008-06-01", title: "Mrs", maritalStatus: "widowed", state: LAGOS, lga: "Ajeromi-Ifelodun" },
   { first: "Steve", last: "Dauda", email: "steve.d@demo.mail", phone: "+2347051234621", bd: "1962-04-22", gender: "m", stage: "member", member: "member", joined: "2010-01-17", title: "Mr", maritalStatus: "married", state: LAGOS, lga: "Oshodi-Isolo" },
   { first: "Tanya", last: "Ibrahim", email: "tanya.i@demo.mail", phone: "+2347061234622", bd: "1989-08-16", gender: "f", stage: "attender", member: "regular", firstVisit: "2025-10-19", source: "guest_card", state: LAGOS, lga: "Lekki", whatsapp: "+2347061234622" },
+  { first: "Tega", last: "Williams", email: "tega.w@demo.mail", phone: "+2347081234623", bd: "1984-07-09", gender: "f", stage: "leader", member: "member", joined: "2013-04-21", title: "Mrs", maritalStatus: "married", state: LAGOS, lga: "Surulere", occupation: "Primary School Teacher" },
 ];
 
 async function main() {
@@ -173,7 +174,7 @@ async function main() {
   // ── roles + permissions ────────────────────────────────────────────────────
   // Single source of truth: ROLE_TEMPLATES in src/server/permissions.ts.
   // Keeps seeded grants in lockstep with the granular catalogue (giving.*,
-  // accounting.*, people.edit.own_household) — never hand-maintain a copy here.
+  // accounting.*, people.edit.own_household) — never hand-maintained a copy here.
   const roleDefs: Record<string, string[]> = JSON.parse(JSON.stringify(ROLE_TEMPLATES));
   const roles: Record<string, string> = {};
   for (const [key, perms] of Object.entries(roleDefs)) {
