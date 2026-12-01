@@ -6,7 +6,7 @@
  * participant management, and the full-screen MeetingRoom.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api";
 import { fmtDateTime } from "@/lib/types";
@@ -71,6 +71,7 @@ export default function MeetingsModule({ user }: { user: SessionUser }) {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [joinId, setJoinId] = useState("");
   const [room, setRoom] = useState<{ detail: MeetingDetailDTO; token: string; wsUrl: string; identity: string } | null>(null);
+  const [waitingJoin, setWaitingJoin] = useState<{ id: string; title: string } | null>(null);
 
   const invalidate = () => void queryClient.invalidateQueries({ queryKey: ["meetings"] });
 
@@ -80,12 +81,51 @@ export default function MeetingsModule({ user }: { user: SessionUser }) {
       const tokenRes = await api.get<{ token: string; url: string; identity: string; isHost: boolean }>(`/meetings/${meetingId}/token`);
       // refresh the detail so the room gets current participants/messages
       const detail = await api.get<MeetingDetailDTO>(`/meetings/${meetingId}`);
+      setWaitingJoin(null);
       setRoom({ detail, token: tokenRes.token, wsUrl: tokenRes.url, identity: tokenRes.identity });
       invalidate();
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "Could not join the meeting.");
+      const message = err instanceof ApiError ? err.message : "Could not join the meeting.";
+      if (/waiting room/i.test(message)) {
+        const title = d ? [...d.live, ...d.upcoming, ...d.mine, ...d.invited].find((m) => m.id === meetingId)?.title : undefined;
+        setWaitingJoin({ id: meetingId, title: title ?? "Meeting" });
+        return;
+      }
+      toast.error(message);
     }
   }
+
+  // While in the waiting room, poll until the host admits us, then enter.
+  useEffect(() => {
+    if (!waitingJoin) return;
+    let stopped = false;
+    let attempts = 0;
+    const tick = async () => {
+      attempts++;
+      try {
+        const tokenRes = await api.get<{ token: string; url: string; identity: string }>(`/meetings/${waitingJoin.id}/token`);
+        const detail = await api.get<MeetingDetailDTO>(`/meetings/${waitingJoin.id}`);
+        if (stopped) return;
+        setWaitingJoin(null);
+        setRoom({ detail, token: tokenRes.token, wsUrl: tokenRes.url, identity: tokenRes.identity });
+        invalidate();
+        toast.success("The host admitted you — joining now.");
+      } catch (err) {
+        if (stopped) return;
+        const message = err instanceof ApiError ? err.message : "";
+        // Still waiting → keep polling. Anything else (ended/cancelled) → stop.
+        if (attempts > 3 && !/waiting room/i.test(message) && message) {
+          setWaitingJoin(null);
+          toast.error(message);
+        }
+      }
+    };
+    const timer = window.setInterval(() => void tick(), 4000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [waitingJoin]);
 
   async function quickJoin() {
     const id = joinId.trim();
@@ -187,6 +227,23 @@ export default function MeetingsModule({ user }: { user: SessionUser }) {
 
       <CreateMeetingDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={() => invalidate()} />
       <MeetingDetailDialog meetingId={detailId} onClosed={() => { setDetailId(null); invalidate(); }} onJoin={(id) => { setDetailId(null); void openRoom(id); }} />
+
+      <Dialog open={!!waitingJoin} onOpenChange={(open) => { if (!open) setWaitingJoin(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <span className="h-3 w-3 animate-pulse rounded-full bg-amber-500" aria-hidden />
+              Waiting for the host
+            </DialogTitle>
+            <DialogDescription>
+              You are in the waiting room for “{waitingJoin?.title}”. This dialog will enter the meeting automatically as soon as the host admits you.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setWaitingJoin(null)}>Leave waiting room</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {room ? (
         <MeetingRoom

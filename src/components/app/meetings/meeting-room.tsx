@@ -56,6 +56,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
   const [chat, setChat] = useState<MeetingChatMessageDTO[]>(detail.messages.map((m) => ({ ...m })));
   const [chatInput, setChatInput] = useState("");
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [participants, setParticipants] = useState<MeetingDetailDTO["participants"]>(detail.participants);
   const [waitCount, setWaitCount] = useState(detail.participants.filter((p) => p.status === "waiting").length);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -65,6 +66,28 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chat.length, showChat]);
+
+  // Live roster: people can enter the waiting room after the host opened the
+  // room, so the one-time detail snapshot must be refreshed.
+  useEffect(() => {
+    let stopped = false;
+    const load = async () => {
+      try {
+        const next = await api.get<MeetingDetailDTO>(`/meetings/${meeting.id}`);
+        if (stopped) return;
+        setParticipants(next.participants);
+        setWaitCount(next.participants.filter((p) => p.status === "waiting").length);
+      } catch {
+        /* transient — keep the last known roster */
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 4000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [meeting.id]);
 
   const refresh = useCallback((room: Room, spk: string | null) => {
     const local: Tile = {
@@ -385,7 +408,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
               Participants ({tiles.length} in call)
             </p>
             <div className="min-h-0 flex-1 overflow-y-auto p-3 text-xs">
-              {detail.participants
+              {participants
                 .filter((p) => p.status !== "declined")
                 .map((p) => (
                   <div key={p.id} className="flex items-center justify-between gap-2 py-1.5">
@@ -400,9 +423,14 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
                         size="sm"
                         variant="outline"
                         onClick={async () => {
-                          await api.post(`/meetings/${meeting.id}/admit`, { participantId: p.id });
-                          pushSystem(`${p.name ?? "Participant"} admitted.`);
-                          setWaitCount((n) => Math.max(0, n - 1));
+                          try {
+                            await api.post(`/meetings/${meeting.id}/admit`, { participantId: p.id });
+                            setParticipants((list) => list.map((x) => (x.id === p.id ? { ...x, status: "admitted" } : x)));
+                            setWaitCount((n) => Math.max(0, n - 1));
+                            pushSystem(`${p.name ?? "Participant"} admitted.`);
+                          } catch (err) {
+                            pushSystem(`Could not admit ${p.name ?? "participant"} — please retry.`);
+                          }
                         }}
                       >
                         Admit
