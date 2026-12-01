@@ -1,0 +1,459 @@
+"use client";
+
+/**
+ * MeetingRoom — the real-time audio/video conference surface.
+ * Built directly on livekit-client (SFU-backed): genuine WebRTC tracks from
+ * the LiveKit server, not a simulation. The provider URL + JWT come from
+ * GET /meetings/:id/token (the server issues them only to admitted participants).
+ *
+ * Real-time chat rides the LiveKit data channel (instant, in-room) and is
+ * ALSO persisted via /meetings/:id/chat so history survives the call.
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Room, RoomEvent, Track, TrackPublication, type RemoteParticipant } from "livekit-client";
+import { api } from "@/lib/api";
+import type { MeetingDetailDTO, MeetingChatMessageDTO } from "@/lib/types";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { X, Mic, MicOff, Video as VideoIcon, VideoOff, MonitorUp, LogOut, Users, MessageSquare, Hand, Crown, Wifi, WifiOff, Send } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+interface Props {
+  detail: MeetingDetailDTO;
+  token: string;
+  wsUrl: string;
+  identity: string;
+  onEnded: () => void;
+  onClosed: () => void;
+}
+
+interface Tile {
+  identity: string;
+  name: string;
+  isHost: boolean;
+  camPub: TrackPublication | undefined;
+  micPub: TrackPublication | undefined;
+  isLocal: boolean;
+  speaking: boolean;
+}
+
+export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, onClosed }: Props) {
+  const roomRef = useRef<Room | null>(null);
+  const wasConnectedRef = useRef(false);
+  const [connected, setConnected] = useState(false);
+  const [connecting, setConnecting] = useState(true);
+  const [connQuality, setConnQuality] = useState<"good" | "poor" | "lost">("good");
+  const [tiles, setTiles] = useState<Tile[]>([]);
+  const [micOn, setMicOn] = useState(true);
+  const [camOn, setCamOn] = useState(true);
+  const [sharing, setSharing] = useState(false);
+  const [handRaised, setHandRaised] = useState(false);
+  const [view, setView] = useState<"gallery" | "speaker">("gallery");
+  const [showChat, setShowChat] = useState(false);
+  const [showParticipants, setShowParticipants] = useState(false);
+  const [chat, setChat] = useState<MeetingChatMessageDTO[]>(detail.messages.map((m) => ({ ...m })));
+  const [chatInput, setChatInput] = useState("");
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [waitCount, setWaitCount] = useState(detail.participants.filter((p) => p.status === "waiting").length);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const isHost = detail.isHost;
+  const meeting = detail.meeting;
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chat.length, showChat]);
+
+  const refresh = useCallback((room: Room, spk: string | null) => {
+    const local: Tile = {
+      identity: room.localParticipant.identity,
+      name: room.localParticipant.name || "You",
+      isHost,
+      camPub: room.localParticipant.getTrackPublication(Track.Source.Camera),
+      micPub: room.localParticipant.getTrackPublication(Track.Source.Microphone),
+      isLocal: true,
+      speaking: spk === room.localParticipant.identity,
+    };
+    const remotes: Tile[] = [...room.remoteParticipants.values()].map((p: RemoteParticipant) => ({
+      identity: p.identity,
+      name: p.name || p.identity,
+      isHost: false,
+      camPub: p.getTrackPublication(Track.Source.Camera),
+      micPub: p.getTrackPublication(Track.Source.Microphone),
+      isLocal: false,
+      speaking: spk === p.identity,
+    }));
+    setTiles([local, ...remotes]);
+  }, [isHost]);
+
+  // ── connect ────────────────────────────────────────────────────────────────
+  useEffect(() => {
+    const room = new Room({ adaptiveStream: true, dynacast: true });
+    roomRef.current = room;
+
+    const refreshNow = () => refresh(room, speakingId);
+    const onDC = (payload: Uint8Array) => {
+      try {
+        const evt = JSON.parse(new TextDecoder().decode(payload)) as { type: string; msg?: MeetingChatMessageDTO; name?: string };
+        if (evt.type === "chat" && evt.msg) {
+          setChat((c) => (c.some((m) => m.id === evt.msg!.id) ? c : [...c, evt.msg!]));
+        }
+        if (evt.type === "hand" && evt.name) {
+          setChat((c) => [...c, { id: `hand-${Date.now()}`, senderName: evt.name ?? "", kind: "system", body: "✋ raised a hand", createdAt: new Date().toISOString(), mine: false }]);
+        }
+      } catch {
+        /* ignore malformed frames */
+      }
+    };
+
+    room.on(RoomEvent.TrackSubscribed, refreshNow);
+    room.on(RoomEvent.TrackUnsubscribed, refreshNow);
+    room.on(RoomEvent.TrackMuted, refreshNow);
+    room.on(RoomEvent.TrackUnmuted, refreshNow);
+    room.on(RoomEvent.LocalTrackPublished, refreshNow);
+    room.on(RoomEvent.LocalTrackUnpublished, refreshNow);
+    room.on(RoomEvent.ParticipantConnected, refreshNow);
+    room.on(RoomEvent.ParticipantDisconnected, refreshNow);
+    room.on(RoomEvent.ActiveSpeakersChanged, (speakers: { identity: string }[]) => {
+      setSpeakingId(speakers[0]?.identity ?? null);
+      refresh(room, speakers[0]?.identity ?? null);
+    });
+    room.on(RoomEvent.DataReceived, onDC);
+    room.on(RoomEvent.ConnectionQualityChanged, (q) => {
+      setConnQuality(q === "excellent" || q === "good" ? "good" : q === "poor" ? "poor" : "lost");
+    });
+    room.on(RoomEvent.Disconnected, () => {
+      setConnected(false);
+      // StrictMode double-mounts effects in dev: the first cleanup disconnects
+      // before the second mount connects. Only a REAL post-connect drop ends
+      // the meeting surface.
+      if (wasConnectedRef.current) onEnded();
+    });
+
+    void room
+      .connect(wsUrl, token, { autoSubscribe: true })
+      .then(() => {
+        wasConnectedRef.current = true;
+        setConnected(true);
+        setMicOn(room.localParticipant.isMicrophoneEnabled);
+        setCamOn(room.localParticipant.isCameraEnabled);
+        refresh(room, null);
+      })
+      .catch((err) => {
+        console.error("LiveKit connect failed:", err);
+        setConnecting(false);
+        setConnected(false);
+      });
+
+    return () => {
+      void room.disconnect();
+      roomRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ── controls ───────────────────────────────────────────────────────────────
+  const local = roomRef.current?.localParticipant;
+
+  const toggleMic = async () => {
+    if (!local) return;
+    await local.setMicrophoneEnabled(!micOn);
+    setMicOn(!micOn);
+  };
+  const toggleCam = async () => {
+    if (!local) return;
+    await local.setCameraEnabled(!camOn);
+    setCamOn(!camOn);
+  };
+  const toggleShare = async () => {
+    if (!local) return;
+    try {
+      await local.setScreenShareEnabled(!sharing);
+      setSharing(!sharing);
+    } catch {
+      /* permission denied */
+    }
+  };
+  const raiseHand = () => {
+    if (!local) return;
+    const next = !handRaised;
+    setHandRaised(next);
+    const enc = new TextEncoder();
+    void local.publishData(enc.encode(JSON.stringify({ type: "hand", name: local.name || "You" })), { reliable: true });
+  };
+  const leave = async () => {
+    await roomRef.current?.disconnect();
+    onEnded();
+  };
+  const endForAll = async () => {
+    try {
+      await api.post(`/meetings/${meeting.id}/end`);
+    } catch {
+      /* ignore */
+    }
+    await roomRef.current?.disconnect();
+    onEnded();
+  };
+
+  const sendChat = async () => {
+    const text = chatInput.trim();
+    if (!text) return;
+    setChatInput("");
+    try {
+      const msg = await api.post<MeetingChatMessageDTO>(`/meetings/${meeting.id}/chat`, { body: text });
+      setChat((c) => (c.some((m) => m.id === msg.id) ? c : [...c, msg]));
+      const enc = new TextEncoder();
+      void local?.publishData(enc.encode(JSON.stringify({ type: "chat", msg })), { reliable: true });
+    } catch {
+      pushSystem("Message failed to send.");
+    }
+  };
+
+  function pushSystem(body: string) {
+    setChat((c) => [...c, { id: `sys-${Date.now()}`, senderName: "System", kind: "system", body, createdAt: new Date().toISOString(), mine: false }]);
+  }
+
+  // ── video tile ─────────────────────────────────────────────────────────────
+  function VideoTile({ tile, localMicOn }: { tile: Tile; localMicOn: boolean }) {
+    const videoRef = useRef<HTMLVideoElement | null>(null);
+    const audioRef = useRef<HTMLAudioElement | null>(null);
+    const camOnTile = !!tile.camPub && !tile.camPub.isMuted;
+    const micMuted = tile.isLocal ? !localMicOn : tile.micPub ? tile.micPub.isMuted : true;
+
+    useEffect(() => {
+      const el = videoRef.current;
+      const track = tile.camPub?.track;
+      if (!el || !track || !camOnTile) return;
+      void track.attach(el);
+      return () => {
+        track.detach(el);
+      };
+    }, [tile.camPub, camOnTile]);
+
+    useEffect(() => {
+      const el = audioRef.current;
+      const track = tile.micPub?.track;
+      if (!el || !track || tile.isLocal) return;
+      void track.attach(el);
+      return () => {
+        track.detach(el);
+      };
+    }, [tile.micPub, tile.isLocal]);
+
+    return (
+      <div
+        className={cn(
+          "relative flex min-h-[180px] items-center justify-center overflow-hidden rounded-xl border bg-slate-900",
+          tile.speaking ? "border-primary ring-2 ring-primary/60" : "border-white/10",
+        )}
+      >
+        <video ref={videoRef} className={cn("h-full w-full object-cover", camOnTile ? "" : "hidden")} muted={tile.isLocal} autoPlay playsInline />
+        {!camOnTile ? (
+          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary/80 text-lg font-semibold text-primary-foreground">
+            {(tile.name || "?").slice(0, 2).toUpperCase()}
+          </span>
+        ) : null}
+        {!tile.isLocal && tile.micPub?.track ? <audio ref={audioRef} autoPlay className="hidden" /> : null}
+        <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1.5 rounded-md bg-black/60 px-2 py-1 text-[11px] text-white">
+          {tile.isHost ? <Crown className="h-3 w-3 text-amber-400" aria-hidden /> : null}
+          <span className="max-w-40 truncate">{tile.name || tile.identity}</span>
+          {micMuted ? <MicOff className="h-3 w-3 text-red-400" aria-hidden /> : null}
+        </div>
+      </div>
+    );
+  }
+
+  const speakerTile = tiles.find((t) => t.identity === speakingId) ?? tiles[0];
+  const shown = view === "speaker" && tiles.length > 1 && speakerTile ? [speakerTile] : tiles;
+  const gridCols = shown.length <= 1 ? "grid-cols-1" : shown.length <= 4 ? "grid-cols-2" : "grid-cols-3";
+
+  return (
+    <div className="fixed inset-0 z-[60] flex flex-col bg-slate-950 text-white" role="dialog" aria-modal="true" aria-label={`Meeting: ${meeting.title}`}>
+      {/* header */}
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold">{meeting.title}</p>
+          <p className="flex items-center gap-2 text-[11px] text-white/60">
+            {connected ? (
+              <>
+                <Wifi className="h-3 w-3 text-emerald-400" aria-hidden /> Live · {tiles.length} in call
+                {connQuality === "poor" ? <span className="text-amber-400">· poor connection</span> : null}
+              </>
+            ) : (
+              <>
+                <WifiOff className="h-3 w-3 text-red-400" aria-hidden /> {connecting ? "Connecting…" : "Reconnecting…"}
+              </>
+            )}
+          </p>
+        </div>
+        <div className="flex items-center gap-1">
+          {isHost && waitCount > 0 ? (
+            <button onClick={() => { setShowParticipants(true); setShowChat(false); }} className="mr-1 rounded-full bg-amber-500/90 px-3 py-1 text-xs font-semibold text-black">
+              {waitCount} waiting
+            </button>
+          ) : null}
+          <button onClick={() => { setShowParticipants((v) => !v); setShowChat(false); }} aria-label="Participants" className={cn("rounded-lg p-2 hover:bg-white/10", showParticipants ? "bg-white/10" : "")}>
+            <Users className="h-4 w-4" aria-hidden />
+          </button>
+          <button onClick={() => { setShowChat((v) => !v); setShowParticipants(false); }} aria-label="Chat" className={cn("rounded-lg p-2 hover:bg-white/10", showChat ? "bg-white/10" : "")}>
+            <MessageSquare className="h-4 w-4" aria-hidden />
+          </button>
+          <button onClick={onClosed} aria-label="Hide meeting surface" className="rounded-lg p-2 hover:bg-white/10">
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+      </div>
+
+      <div className="flex min-h-0 flex-1">
+        {/* video grid */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className={cn("grid min-h-0 flex-1 content-start gap-2 overflow-auto p-3", gridCols)}>
+            {connecting && tiles.length <= 1 ? (
+              <div className="flex items-center justify-center py-10 text-sm text-white/60">Connecting to the meeting…</div>
+            ) : null}
+            {shown.map((t) => (
+              <VideoTile key={t.identity} tile={t} localMicOn={micOn} />
+            ))}
+          </div>
+          {tiles.length > 1 ? (
+            <div className="flex shrink-0 justify-center gap-2 pb-2">
+              <button
+                onClick={() => setView(view === "gallery" ? "speaker" : "gallery")}
+                className="rounded-full border border-white/20 px-3 py-1 text-xs text-white/70 transition-colors hover:bg-white/10"
+              >
+                {view === "gallery" ? "Speaker view" : "Gallery view"}
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        {/* chat */}
+        {showChat ? (
+          <div className="flex w-80 shrink-0 flex-col border-l border-white/10 bg-slate-900/80">
+            <p className="border-b border-white/10 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-white/60">In-meeting chat</p>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 text-xs">
+              {chat.map((m) => (
+                <div key={m.id} className={cn(m.kind === "system" ? "italic text-white/50" : m.kind === "announcement" ? "rounded-md border border-amber-400/40 bg-amber-400/10 p-2" : m.mine ? "text-right" : "")}>
+                  {m.kind !== "system" ? (
+                    <p className="text-[10px] text-white/50">
+                      {m.senderName} · {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      {m.kind === "announcement" ? " · 📢 announcement" : ""}
+                    </p>
+                  ) : null}
+                  <p className={cn("leading-snug", m.mine && m.kind === "chat" ? "text-sky-300" : "text-white/90")}>{m.body}</p>
+                </div>
+              ))}
+              <div ref={bottomRef} />
+            </div>
+            <div className="flex gap-2 border-t border-white/10 p-2">
+              <Input
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void sendChat(); }}
+                placeholder="Message everyone…"
+                className="border-white/20 bg-white/10 text-white placeholder:text-white/40"
+              />
+              <Button size="icon" onClick={() => void sendChat()} aria-label="Send message">
+                <Send className="h-4 w-4" aria-hidden />
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* participants */}
+        {showParticipants ? (
+          <div className="flex w-80 shrink-0 flex-col border-l border-white/10 bg-slate-900/80">
+            <p className="border-b border-white/10 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-white/60">
+              Participants ({tiles.length} in call)
+            </p>
+            <div className="min-h-0 flex-1 overflow-y-auto p-3 text-xs">
+              {detail.participants
+                .filter((p) => p.status !== "declined")
+                .map((p) => (
+                  <div key={p.id} className="flex items-center justify-between gap-2 py-1.5">
+                    <span className="min-w-0 truncate">
+                      {p.role === "host" ? <Crown className="mr-1 inline h-3 w-3 text-amber-400" aria-hidden /> : null}
+                      {p.name ?? "Member"}
+                      {p.isMe ? " (you)" : ""}
+                      {p.status === "waiting" ? <span className="ml-1 text-amber-300">· waiting</span> : null}
+                    </span>
+                    {isHost && p.status === "waiting" ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          await api.post(`/meetings/${meeting.id}/admit`, { participantId: p.id });
+                          pushSystem(`${p.name ?? "Participant"} admitted.`);
+                          setWaitCount((n) => Math.max(0, n - 1));
+                        }}
+                      >
+                        Admit
+                      </Button>
+                    ) : (
+                      <span className="text-white/40">{p.status}</span>
+                    )}
+                  </div>
+                ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* control bar */}
+      <div className="flex shrink-0 items-center justify-center gap-2 border-t border-white/10 px-4 py-3">
+        <RoomButton active={micOn} danger={!micOn} onClick={() => void toggleMic()} label={micOn ? "Mute microphone" : "Unmute microphone"}>
+          {micOn ? <Mic className="h-5 w-5" aria-hidden /> : <MicOff className="h-5 w-5" aria-hidden />}
+        </RoomButton>
+        <RoomButton active={camOn} danger={!camOn} onClick={() => void toggleCam()} label={camOn ? "Stop video" : "Start video"}>
+          {camOn ? <VideoIcon className="h-5 w-5" aria-hidden /> : <VideoOff className="h-5 w-5" aria-hidden />}
+        </RoomButton>
+        <RoomButton active={sharing} onClick={() => void toggleShare()} label={sharing ? "Stop sharing" : "Share screen"}>
+          <MonitorUp className="h-5 w-5" aria-hidden />
+        </RoomButton>
+        <RoomButton active={handRaised} onClick={raiseHand} label="Raise hand">
+          <Hand className="h-5 w-5" aria-hidden />
+        </RoomButton>
+        <button
+          onClick={() => void leave()}
+          className="flex h-11 items-center gap-2 rounded-full bg-red-600 px-5 text-sm font-semibold transition-colors hover:bg-red-500"
+          aria-label="Leave meeting"
+        >
+          <LogOut className="h-4 w-4" aria-hidden /> Leave
+        </button>
+        {isHost ? (
+          <button
+            onClick={() => void endForAll()}
+            className="flex h-11 items-center rounded-full border border-red-400/60 px-4 text-sm font-semibold text-red-300 transition-colors hover:bg-red-600/20"
+            aria-label="End meeting for everyone"
+            title="End the meeting for everyone"
+          >
+            End
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function RoomButton({ children, onClick, label, active, danger }: {
+  children: React.ReactNode;
+  onClick: () => void;
+  label: string;
+  active?: boolean;
+  danger?: boolean;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className={cn(
+        "flex h-11 w-11 items-center justify-center rounded-full transition-colors",
+        danger ? "bg-red-600/90 hover:bg-red-500" : active ? "bg-primary text-primary-foreground hover:bg-primary/80" : "bg-white/10 hover:bg-white/20",
+      )}
+    >
+      {children}
+    </button>
+  );
+}

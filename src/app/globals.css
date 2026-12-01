@@ -1,0 +1,603 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * ─────────────────────────────────────────────────────────────────────────────
+ * ChurchOS Design System — premium SaaS token layer
+ *
+ * Architecture:
+ *   • Every semantic color lives in a CSS variable, themed per [data-theme].
+ *   • The shadcn/ui variable names (--background, --primary, --muted, …) are
+ *     kept as aliases into the new token system so every existing call site
+ *     (hundreds of files) keeps working unchanged.
+ *   • New premium tokens (--surface*, --text-primary/-secondary/-muted,
+ *     --success/-warning/-danger/-info ± -bg, --border-strong, --primary-hover,
+ *     --accent-decorative, --tenant-*) are exposed to Tailwind via @theme.
+ *   • Themes: sanctuary-light (default) · midnight · harvest · contrast.
+ *     "midnight" and "contrast" also toggle the `.dark` class on <html> so any
+ *     legacy `dark:` utility keeps rendering correctly.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+
+@theme inline {
+  /* shadcn/ui compatibility aliases (values come from the theme blocks below) */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* ChurchOS premium semantic tokens */
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-surface-sunken: var(--surface-sunken);
+  --color-border-strong: var(--border-strong);
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-primary-hover: var(--primary-hover);
+  --color-brand-accent: var(--accent-decorative);
+  --color-success: var(--success);
+  --color-success-bg: var(--success-bg);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
+  --color-danger: var(--danger);
+  --color-danger-bg: var(--danger-bg);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-violet: var(--violet);
+  --color-violet-bg: var(--violet-bg);
+
+  /* sidebar namespace (kept for compatibility with shadcn sidebar primitives) */
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+
+  /* data-viz palette (themed) */
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  /* Typography — Inter for UI/body, Sora for display headings & stat numbers */
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  /* Inter sits in the mono chain as a per-glyph fallback: Geist Mono has no U+20A6
+     (₦) so the naira sign used to render as an ugly composed fallback — Inter carries it. */
+  --font-mono: var(--font-geist-mono), var(--font-inter), ui-monospace, SFMono-Regular, monospace;
+
+  /* Type scale (spec §1): 12/16 · 14/20 · 15/22 · 17/26 · 20/28 · 24/32 · 30/38 · 36/44 */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.0417rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.9375rem;
+  --text-base--line-height: 1.4583rem;
+  --text-lg: 1.0625rem;
+  --text-lg--line-height: 1.625rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 2rem;
+  --text-2xl--font-weight: 600;
+  --text-3xl: 1.875rem;
+  --text-3xl--line-height: 2.375rem;
+  --text-3xl--font-weight: 600;
+  --text-4xl: 2.25rem;
+  --text-4xl--line-height: 2.75rem;
+  --text-4xl--font-weight: 700;
+
+  /* Radius (canvas & float): sm 10 · md 14 · lg 18 · xl 24 · pills/badges use rounded-full */
+  --radius-sm: 0.625rem;
+  --radius-md: 0.875rem;
+  --radius-lg: 1.125rem;
+  --radius-xl: 1.5rem;
+
+  /* Layered soft shadows — cool blue-gray ink, deliberately diffuse so white
+     surfaces float on the canvas (reference style) */
+  --shadow-xs: 0 1px 2px rgb(23 28 48 / 0.04);
+  --shadow-sm: 0 1px 2px rgb(23 28 48 / 0.04), 0 3px 10px rgb(23 28 48 / 0.05);
+  --shadow-md: 0 2px 4px rgb(23 28 48 / 0.04), 0 12px 28px -8px rgb(23 28 48 / 0.10);
+  --shadow-lg: 0 4px 10px rgb(23 28 48 / 0.05), 0 24px 48px -12px rgb(23 28 48 / 0.14);
+  --shadow-xl: 0 10px 20px rgb(23 28 48 / 0.07), 0 40px 72px -16px rgb(23 28 48 / 0.18);
+  --shadow-glow-primary:
+    0 0 0 1px rgb(23 24 29 / 0.05),
+    0 8px 20px rgb(23 24 29 / 0.18);
+}
+
+/* ── Display font (Sora) with confident tight tracking on headings ────────── */
+@utility font-display {
+  font-family: var(--font-sora), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.01em;
+}
+
+/* ═══ THEME: Sanctuary Light (default — cool canvas, white floats, ink accent) ═══ */
+:root,
+[data-theme="sanctuary-light"] {
+  color-scheme: light;
+  --radius: 1.25rem; /* raw var kept for chart.tsx compatibility */
+
+  /* Premium semantic tokens — the canvas is a soft blue-gray; every card is a
+     white float on it; the action color is a confident steel blue (#2B6CB0). */
+  --background: #e4e7f0;
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-sunken: #f1f2f8;
+  --border: #dfe2ec;
+  --border-strong: #c8cdda;
+  --text-primary: #15171d;
+  --text-secondary: #4e5361;
+  --text-muted: #858ba0;
+  --primary: #2b6cb0;
+  --primary-hover: #2c5282;
+  --primary-foreground: #ffffff;
+  --accent-decorative: #e2554f;
+  --success: #218a6c;
+  --success-bg: #e6f5ef;
+  --warning: #bb7a17;
+  --warning-bg: #fcf3df;
+  --danger: #d94a4a;
+  --danger-bg: #fdebeb;
+  --info: #2b6cb0;
+  --info-bg: #e9f0fc;
+  --violet: #6d5fd0;
+  --violet-bg: #eeecfb;
+  --ring: #2b6cb0;
+
+  /* White-label hooks (church.branding.* — wired, no admin UI yet) */
+  --tenant-primary: var(--primary);
+  --tenant-logo-url: none;
+
+  /* shadcn/ui aliases */
+  --foreground: var(--text-primary);
+  --card: var(--surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--surface-elevated);
+  --popover-foreground: var(--text-primary);
+  --secondary: var(--surface-sunken);
+  --secondary-foreground: #3c404c;
+  --muted: var(--surface-sunken);
+  --muted-foreground: #6d7383; /* AA-compliant helper text */
+  --accent: rgb(23 24 29 / 0.05); /* soft ink hover wash */
+  --accent-foreground: #15171d;
+  --destructive: #d94a4a;
+  --destructive-foreground: #ffffff;
+  --input: var(--border);
+
+  --chart-1: #6f8fe8;
+  --chart-2: #e2605c;
+  --chart-3: #e8a83c;
+  --chart-4: #3aa88f;
+  --chart-5: #8b6ce8;
+
+  --sidebar: var(--surface); /* the nav floats as a white rounded panel */
+  --sidebar-foreground: #4e5361;
+  --sidebar-primary: #2b6cb0;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: var(--surface-sunken);
+  --sidebar-accent-foreground: #15171d;
+  --sidebar-border: #d3d7e3;
+  --sidebar-ring: #2b6cb0;
+}
+
+/* ═══ THEME: Midnight (dark — deep blue-black canvas, floating graphite cards) ═══ */
+[data-theme="midnight"] {
+  color-scheme: dark;
+
+  --background: #0d0e14;
+  --surface: #171822;
+  --surface-elevated: #1d1e2b;
+  --surface-sunken: #12131b;
+  --border: #2b2c3c;
+  --border-strong: #41425a;
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --primary: #4299e1;
+  --primary-hover: #3182ce;
+  --primary-foreground: #0b0b0f;
+  --accent-decorative: #fbbf24;
+  --success: #34d399;
+  --success-bg: rgb(52 211 153 / 0.10);
+  --warning: #fbbf24;
+  --warning-bg: rgb(251 191 36 / 0.10);
+  --danger: #f87171;
+  --danger-bg: rgb(248 113 113 / 0.10);
+  --info: #7dd3fc;
+  --info-bg: rgb(125 211 252 / 0.10);
+  --violet: #a78bfa;
+  --violet-bg: rgb(167 139 250 / 0.12);
+  --ring: #4299e1;
+
+  --tenant-primary: var(--primary);
+  --tenant-logo-url: none;
+
+  --foreground: var(--text-primary);
+  --card: var(--surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--surface-elevated);
+  --popover-foreground: var(--text-primary);
+  --secondary: #26262e;
+  --secondary-foreground: #d4d4d8;
+  --muted: #1c1c24;
+  --muted-foreground: #a1a1aa;
+  --accent: rgb(66 153 225 / 0.10);
+  --accent-foreground: #bee3f8;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --input: var(--border);
+
+  --chart-1: #818cf8;
+  --chart-2: #34d399;
+  --chart-3: #fbbf24;
+  --chart-4: #fb923c;
+  --chart-5: #c084fc;
+
+  --sidebar: #0e0e12;
+  --sidebar-foreground: #a1a1aa;
+  --sidebar-primary: #4299e1;
+  --sidebar-primary-foreground: #0b0b0f;
+  --sidebar-accent: rgb(66 153 225 / 0.12);
+  --sidebar-accent-foreground: #bee3f8;
+  --sidebar-border: #232329;
+  --sidebar-ring: #4299e1;
+}
+
+/* ═══ THEME: Harvest (warm alt-light — linen canvas, white floats, ink accent) ═══ */
+[data-theme="harvest"] {
+  color-scheme: light;
+
+  --background: #efe8dc;
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-sunken: #f6f0e5;
+  --border: #e4d9c8;
+  --border-strong: #d0c0a8;
+  --text-primary: #1b1815;
+  --text-secondary: #57534e;
+  --text-muted: #968f84;
+  --primary: #1b1815;
+  --primary-hover: #33302b;
+  --primary-foreground: #ffffff;
+  --accent-decorative: #d95040;
+  --success: #2f8757;
+  --success-bg: #e8f4ea;
+  --warning: #b4741a;
+  --warning-bg: #faf0dc;
+  --danger: #d94a4a;
+  --danger-bg: #fdecec;
+  --info: #3f74c2;
+  --info-bg: #e9f0fb;
+  --violet: #6d5fd0;
+  --violet-bg: #efecfa;
+  --ring: #1b1815;
+
+  --tenant-primary: var(--primary);
+  --tenant-logo-url: none;
+
+  --foreground: var(--text-primary);
+  --card: var(--surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--surface-elevated);
+  --popover-foreground: var(--text-primary);
+  --secondary: var(--surface-sunken);
+  --secondary-foreground: #4a453e;
+  --muted: var(--surface-sunken);
+  --muted-foreground: #75705f;
+  --accent: rgb(27 24 21 / 0.05);
+  --accent-foreground: #1b1815;
+  --destructive: #d94a4a;
+  --destructive-foreground: #ffffff;
+  --input: var(--border);
+
+  --chart-1: #3aa88f;
+  --chart-2: #e2605c;
+  --chart-3: #e8a83c;
+  --chart-4: #8b6ce8;
+  --chart-5: #d95040;
+
+  --sidebar: var(--background);
+  --sidebar-foreground: #57534e;
+  --sidebar-primary: #1b1815;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: rgb(255 255 255 / 0.85);
+  --sidebar-accent-foreground: #1b1815;
+  --sidebar-border: #ddcfc0;
+  --sidebar-ring: #1b1815;
+}
+
+/* ═══ THEME: High Contrast (accessibility — black/white, AAA, 2px borders) ═══ */
+[data-theme="contrast"] {
+  color-scheme: dark;
+
+  --background: #000000;
+  --surface: #000000;
+  --surface-elevated: #111111;
+  --surface-sunken: #1a1a1a;
+  --border: #a3a3a3; /* 7:1 on black */
+  --border-strong: #ffffff;
+  --text-primary: #ffffff;
+  --text-secondary: #e5e5e5;
+  --text-muted: #a3a3a3;
+  --primary: #ffffff;
+  --primary-hover: #e5e5e5;
+  --primary-foreground: #000000;
+  --accent-decorative: #ffd60a;
+  --success: #4ade80;
+  --success-bg: rgb(74 222 128 / 0.14);
+  --warning: #fde047;
+  --warning-bg: rgb(253 224 71 / 0.14);
+  --danger: #ff6b6b;
+  --danger-bg: rgb(255 107 107 / 0.14);
+  --info: #7dd3fc;
+  --info-bg: rgb(125 211 252 / 0.14);
+  --violet: #d6bbfb;
+  --violet-bg: rgb(214 187 251 / 0.16);
+  --ring: #ffffff;
+
+  --tenant-primary: var(--primary);
+  --tenant-logo-url: none;
+
+  --foreground: var(--text-primary);
+  --card: var(--surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--surface-elevated);
+  --popover-foreground: var(--text-primary);
+  --secondary: var(--surface-sunken);
+  --secondary-foreground: #ffffff;
+  --muted: var(--surface-sunken);
+  --muted-foreground: #d4d4d4;
+  --accent: rgb(255 255 255 / 0.10);
+  --accent-foreground: #ffffff;
+  --destructive: #ff6b6b;
+  --destructive-foreground: #000000;
+  --input: var(--border);
+
+  --chart-1: #ffffff;
+  --chart-2: #4ade80;
+  --chart-3: #fde047;
+  --chart-4: #ff6b6b;
+  --chart-5: #7dd3fc;
+
+  --sidebar: #000000;
+  --sidebar-foreground: #e5e5e5;
+  --sidebar-primary: #ffffff;
+  --sidebar-primary-foreground: #000000;
+  --sidebar-accent: rgb(255 255 255 / 0.12);
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #a3a3a3;
+  --sidebar-ring: #ffffff;
+}
+
+/* High Contrast: 2px borders on structural + interactive elements (spec §2) */
+[data-theme="contrast"] .border,
+[data-theme="contrast"] .border-t,
+[data-theme="contrast"] .border-b,
+[data-theme="contrast"] .border-l,
+[data-theme="contrast"] .border-r,
+[data-theme="contrast"] input,
+[data-theme="contrast"] textarea,
+[data-theme="contrast"] select {
+  border-width: 2px;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-size: 0.9375rem; /* 15px base (spec §1) */
+    line-height: 1.4667; /* 22px */
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 20%, transparent);
+  }
+  ::placeholder {
+    color: var(--text-muted);
+  }
+}
+
+/* ── Grace ChMS app styles ─────────────────────────────────────────────── */
+html,
+body {
+  height: 100%;
+}
+
+/* Theme switching: smooth 150ms color transitions, applied ONLY while switching
+   (class is added briefly by the ThemeProvider so initial load never animates). */
+html.theme-anim,
+html.theme-anim *,
+html.theme-anim *::before,
+html.theme-anim *::after {
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    fill 150ms ease,
+    stroke 150ms ease,
+    box-shadow 150ms ease !important;
+}
+
+/* Custom scrollbars for long lists */
+.scroll-slim::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.scroll-slim::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scroll-slim::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--text-muted) 45%, transparent);
+  border-radius: 8px;
+}
+.scroll-slim::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--text-muted) 70%, transparent);
+}
+
+/* Login left-panel ambient gradient: deep ink canvas with a warm coral glow
+   (animation freezes under prefers-reduced-motion via the global rule below). */
+.brand-gradient {
+  background:
+    radial-gradient(
+      130% 130% at 88% 8%,
+      color-mix(in oklab, var(--accent-decorative) 34%, transparent),
+      transparent 58%
+    ),
+    linear-gradient(
+      150deg,
+      color-mix(in oklab, var(--primary) 82%, #3a3d4d),
+      color-mix(in oklab, var(--primary) 92%, black)
+    );
+}
+@keyframes chms-mesh-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(7%, -9%, 0) scale(1.18);
+  }
+}
+@keyframes chms-mesh-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1.06);
+  }
+  50% {
+    transform: translate3d(-8%, 7%, 0) scale(0.94);
+  }
+}
+.mesh-blob-a {
+  animation: chms-mesh-a 18s ease-in-out infinite;
+}
+.mesh-blob-b {
+  animation: chms-mesh-b 24s ease-in-out infinite;
+}
+
+/* High Contrast: the decorative brand panel goes pure black so white headline
+   text keeps AAA contrast (bright accent mesh would wash it out). */
+[data-theme="contrast"] .brand-gradient {
+  background: #000000;
+}
+[data-theme="contrast"] .mesh-blob-a,
+[data-theme="contrast"] .mesh-blob-b {
+  opacity: 0.12;
+}
+
+/* Table row hover warmth (legacy class, kept for existing call sites) */
+.row-hover:hover {
+  background: color-mix(in oklab, var(--surface-sunken) 75%, transparent);
+}
+
+/* Numeric table columns: right-aligned tabular figures */
+.numeric-col {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Row actions appear on hover only (pair with `group` on the row) */
+.row-actions {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+tr:hover .row-actions,
+.group:hover .row-actions,
+.row-actions:focus-within {
+  opacity: 1;
+}
+
+/* Shimmer skeleton surface */
+@keyframes chms-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+.skeleton-shimmer {
+  background: linear-gradient(
+    100deg,
+    var(--surface-sunken) 40%,
+    color-mix(in oklab, var(--surface-sunken) 55%, var(--surface-elevated)) 50%,
+    var(--surface-sunken) 60%
+  );
+  background-size: 200% 100%;
+  animation: chms-shimmer 1.8s ease-in-out infinite;
+}
+
+/* Kiosk mode: larger touch targets */
+.kiosk-mode .touch-btn {
+  min-height: 56px;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
+
+/* Chat: brief highlight when jumping to a quoted ("reply to") message */
+@keyframes msg-flash {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--success) 55%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.msg-flash {
+  animation: msg-flash 1.1s ease-out 1;
+  border-radius: 14px;
+}
+
+/* Chat message hover actions (reply/delete) — always visible on touch devices */
+@media (hover: none) {
+  .chat-msg-actions {
+    opacity: 1 !important;
+  }
+}
+
+/* ── Global reduced-motion contract (spec §6) ───────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .mesh-blob-a,
+  .mesh-blob-b,
+  .skeleton-shimmer {
+    animation: none !important;
+  }
+}
