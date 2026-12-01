@@ -43,6 +43,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
   const wasConnectedRef = useRef(false);
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(true);
+  const [connectError, setConnectError] = useState<string | null>(null);
   const [connQuality, setConnQuality] = useState<"good" | "poor" | "lost">("good");
   const [tiles, setTiles] = useState<Tile[]>([]);
   const [micOn, setMicOn] = useState(true);
@@ -135,6 +136,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
       .connect(wsUrl, token, { autoSubscribe: true })
       .then(() => {
         wasConnectedRef.current = true;
+        setConnectError(null);
         setConnected(true);
         setMicOn(room.localParticipant.isMicrophoneEnabled);
         setCamOn(room.localParticipant.isCameraEnabled);
@@ -144,6 +146,12 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
         console.error("LiveKit connect failed:", err);
         setConnecting(false);
         setConnected(false);
+        const isLocal = /^(wss?:\/\/)?(localhost|127\.0\.0\.1)(:|\/|$)/i.test(wsUrl);
+        setConnectError(
+          isLocal
+            ? `Cannot reach the local LiveKit server at ${wsUrl}. Start it, or switch to LiveKit Cloud by setting LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env and restarting the app.`
+            : `Could not connect to the meeting service at ${wsUrl}. Check your connection and the LiveKit project credentials, then try again.`,
+        );
       });
 
     return () => {
@@ -282,7 +290,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
               </>
             ) : (
               <>
-                <WifiOff className="h-3 w-3 text-red-400" aria-hidden /> {connecting ? "Connecting…" : "Reconnecting…"}
+                <WifiOff className="h-3 w-3 text-red-400" aria-hidden /> {connecting ? "Connecting…" : connectError ? "Connection failed" : "Reconnecting…"}
               </>
             )}
           </p>
@@ -309,7 +317,16 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
         {/* video grid */}
         <div className="flex min-w-0 flex-1 flex-col">
           <div className={cn("grid min-h-0 flex-1 content-start gap-2 overflow-auto p-3", gridCols)}>
-            {connecting && tiles.length <= 1 ? (
+            {connectError ? (
+              <div className="col-span-full flex flex-col items-center justify-center gap-3 rounded-xl border border-red-400/30 bg-red-950/30 px-5 py-8 text-center">
+                <WifiOff className="h-8 w-8 text-red-400" aria-hidden />
+                <p className="max-w-md text-sm font-medium text-red-100">Could not join the call</p>
+                <p className="max-w-md text-xs leading-relaxed text-white/60">{connectError}</p>
+                <button onClick={onClosed} className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-white/80 hover:bg-white/10">
+                  Close
+                </button>
+              </div>
+            ) : connecting && tiles.length <= 1 ? (
               <div className="flex items-center justify-center py-10 text-sm text-white/60">Connecting to the meeting…</div>
             ) : null}
             {shown.map((t) => (

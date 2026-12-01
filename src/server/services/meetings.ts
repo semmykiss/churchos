@@ -39,10 +39,15 @@ export interface LiveKitConfig {
 }
 
 export function liveKitConfig(): LiveKitConfig | null {
-  const url = process.env.LIVEKIT_URL?.trim();
+  let url = process.env.LIVEKIT_URL?.trim();
   const apiKey = process.env.LIVEKIT_API_KEY?.trim();
   const apiSecret = process.env.LIVEKIT_API_SECRET?.trim();
   if (!url || !apiKey || !apiSecret) return null;
+  // Accept the URL exactly as LiveKit Cloud shows it, plus common https/http
+  // paste variants (the browser SDK needs a ws:// or wss:// URL).
+  if (url.startsWith("https://")) url = `wss://${url.slice("https://".length)}`;
+  else if (url.startsWith("http://")) url = `ws://${url.slice("http://".length)}`;
+  else if (!/^wss?:\/\//i.test(url)) url = `wss://${url}`;
   return { url, apiKey, apiSecret };
 }
 

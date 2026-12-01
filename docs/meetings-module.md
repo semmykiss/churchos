@@ -16,22 +16,25 @@ Real-time audio/video meetings inside ChurchOS, powered by **LiveKit** (SFU-base
 | Recording | Start/stop markers with consent chat notice. ⚠️ **File storage requires LiveKit Egress** — until configured, recordings are honestly marked "No file (egress not configured)" |
 | RBAC | Fully wired into the existing access-control module (matrix levels 0–4) + backend enforcement on every route |
 
-## 1. Configure LiveKit (required for calls)
+## 1. Configure LiveKit Cloud (required for calls)
 
-The module is provider-abstracted behind `src/server/services/meetings.ts` (`liveKitConfig()`). Without config, scheduling still works but joining returns an honest "not configured" message.
+The module is provider-abstracted behind `src/server/services/meetings.ts` (`liveKitConfig()`). LiveKit Cloud is the recommended deployment: it runs the same open-source LiveKit server, is managed/reliable, and has a free tier. Without config, scheduling still works but joining returns an honest "not configured" message.
 
-### Option A — LiveKit Cloud (fastest, free tier)
+### LiveKit Cloud (recommended)
 1. Create an account at [cloud.livekit.io](https://cloud.livekit.io) and create a project.
-2. Copy the **WebSocket URL**, **API Key** and **API Secret**.
+2. Copy the **WebSocket URL**, **API Key** and **API Secret** from Project Settings → Keys.
 3. Add to `.env`:
    ```
    LIVEKIT_URL="wss://your-project.livekit.cloud"
    LIVEKIT_API_KEY="APIxxxxxxxxxxxx"
    LIVEKIT_API_SECRET="xxxxxxxxxxxxxxxxxxxxxxxx"
    ```
+   `https://` URLs are accepted too and normalized to `wss://`.
 4. Restart the dev server.
 
-### Option B — Self-hosted LiveKit
+### Optional: local LiveKit server (offline development only)
+Not recommended for normal use — a stopped local server surfaces as
+`could not establish signal connection: Failed to fetch` in the meeting room.
 1. Run the LiveKit server (Docker):
    ```
    docker run --rm -p 7880:7880 -p 7881:7881 -p 50000-50200:50000-50200/udp \
@@ -44,7 +47,7 @@ The module is provider-abstracted behind `src/server/services/meetings.ts` (`liv
    LIVEKIT_API_KEY="devkey"
    LIVEKIT_API_SECRET="devkey_secret_1234567890abcdef"
    ```
-3. For production, run LiveKit behind TLS (Caddy/Traefik) and use `wss://`.
+3. For production, always use a TLS cloud/LiveKit endpoint (`wss://`).
 
 ### Recording storage (optional)
 Recordings need [LiveKit Egress](https://docs.livekit.io/home/server/egress.md) (room composite → MP4 to S3/local). Until configured, the UI states recordings have no downloadable file — nothing is faked.
