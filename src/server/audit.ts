@@ -8,7 +8,9 @@ import type { SessionUser } from "@/server/permissions";
  */
 export interface AuditEntry {
   orgId: string;
-  actor?: Pick<SessionUser, "membershipId" | "name"> | null;
+  actor?: { membershipId: string | null; name: string } | null;
+  /** Display label when there is no membership behind the action (e.g. a public form). */
+  actorLabel?: string | null;
   actorType?: "user" | "system" | "support";
   action: string;
   entityType: string;
@@ -27,7 +29,7 @@ export async function audit(entry: AuditEntry) {
       orgId: entry.orgId,
       actorMembershipId: entry.actor?.membershipId ?? null,
       actorType: entry.actorType ?? "user",
-      actorLabel: entry.actor?.name ?? null,
+      actorLabel: entry.actorLabel ?? entry.actor?.name ?? null,
       action: entry.action,
       entityType: entry.entityType,
       entityId: entry.entityId ?? null,

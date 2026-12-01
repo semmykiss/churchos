@@ -80,7 +80,7 @@ function MonthlySchedule({ canManage }: { canManage: boolean }) {
     catch (e) { toast.error((e as ApiError).message || "Failed to compute schedule."); }
   }
   async function approve() {
-    try { const r = await api.post("/remittance-schedule/approve", { periodMonth: month }); toast.success(`Approved — accrual posted for ${r.posted} destination(s).`); refresh(); }
+    try { const r = await api.post<{ posted: number }>("/remittance-schedule/approve", { periodMonth: month }); toast.success(`Approved — accrual posted for ${r.posted} destination(s).`); refresh(); }
     catch (e) { toast.error((e as ApiError).message || "Failed to approve."); }
   }
   async function doPay() {

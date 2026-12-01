@@ -556,7 +556,7 @@ function PayBillDialog({ bill, onClose }: { bill: BillDTO; onClose: () => void }
 
 function VendorsList({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
-  const q = useApiQuery<{ items: { id: string; name: string; email: string | null; phone: string | null; taxId: string | null; openBillCount: number; openTotalCents: number }[] }>(["vendors"], "/vendors");
+  const q = useApiQuery<{ items: { id: string; name: string; email: string | null; phone: string | null; taxId: string | null; whtApplicable: boolean; openBillCount: number; openTotalCents: number }[] }>(["vendors"], "/vendors");
   const [open, setOpen] = useState(false);
   const items = q.data?.items ?? [];
 
@@ -686,7 +686,7 @@ function ReconciliationTab({ canManage }: { canManage: boolean }) {
   async function autoMatch() {
     if (!activeId) return;
     try {
-      const r = await api.post(`/bank-accounts/${activeId}/automatch`, {});
+      const r = await api.post<{ matched: number; considered: number }>(`/bank-accounts/${activeId}/automatch`, {});
       toast.success(`Auto-matched ${r.matched} of ${r.considered} unreconciled bank lines.`);
       void qc.invalidateQueries({ queryKey: ["bank-txn"] });
       void qc.invalidateQueries({ queryKey: ["accounts"] });

@@ -110,7 +110,7 @@ async function ensureNigerianAccounts(orgId: string) {
   }).catch(() => {}); // race-safe
 }
 
-async function accountsByCode(orgId: string): Promise<Map<string, { id: string; code: string; name: string; type: string; functionalClass: string | null; fundRestriction: string }>> {
+async function accountsByCode(orgId: string) {
   await ensureChartOfAccounts(orgId);
   const accounts = await db.account.findMany({ where: { orgId } });
   return new Map(accounts.map((a) => [a.code, a] as const));
@@ -1224,11 +1224,11 @@ export async function quickBookBankCharge(
   meta: { ip?: string; userAgent?: string },
 ) {
   assertAccountingManage(user);
-  const txn = await db.bankTransaction.findFirst({ where: { id: transactionId, orgId: user.orgId }, include: { bankAccount: true } });
+  const txn = await db.bankTransaction.findFirst({ where: { id: transactionId, orgId: user.orgId } });
   if (!txn) throw notFound("Bank transaction not found.");
   if (txn.reconciled) throw conflict("This bank transaction is already reconciled.");
-  if (!txn.bankAccount?.glAccountId) throw badRequest("This bank account is not linked to a GL account.");
-  const bank = txn.bankAccount;
+  const bank = await db.bankAccount.findFirst({ where: { id: txn.bankAccountId, orgId: user.orgId } });
+  if (!bank?.glAccountId) throw badRequest("This bank account is not linked to a GL account.");
   const kind = input.kind ?? (txn.amountCents < 0 ? "charge" : "interest");
   const isCharge = kind === "charge";
   const absAmt = Math.abs(txn.amountCents);

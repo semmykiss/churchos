@@ -203,7 +203,7 @@ export function registerAuthRoutes() {
       const membership = await db.membership.findFirst({ where: { userId: user.id } });
       await audit({
         orgId: membership?.orgId ?? "system",
-        actor: { membershipId: null, name: user.email },
+        actor: { membershipId: membership?.id ?? null, name: user.email },
         actorType: "user",
         action: "auth.password_reset",
         entityType: "user",

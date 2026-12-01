@@ -40,7 +40,7 @@ function assetGlAccountCode(category: string): string {
   return ASSET_GL_ACCOUNT[category] ?? "1500";
 }
 
-type Meta = { ip?: string; userAgent?: string };
+type Meta = { ip?: string | null; userAgent?: string | null };
 
 // ── validation helpers ───────────────────────────────────────────────────────
 

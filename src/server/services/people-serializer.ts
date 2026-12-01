@@ -39,14 +39,15 @@ export interface DirectoryPrivacy {
   email: boolean;
   birthday: boolean;
   address: boolean;
+  anniversary: boolean;
 }
 
-const PRIVACY_KEYS = ["phone", "email", "birthday", "address"] as const;
+const PRIVACY_KEYS = ["phone", "email", "birthday", "address", "anniversary"] as const;
 export type DirectoryPrivacyKey = (typeof PRIVACY_KEYS)[number];
 
 /** Parse the stored JSON — null-safe, unknown keys dropped, absent = false. */
 export function parseDirectoryPrivacy(raw: string | null | undefined): DirectoryPrivacy {
-  const out: DirectoryPrivacy = { phone: false, email: false, birthday: false, address: false };
+  const out: DirectoryPrivacy = { phone: false, email: false, birthday: false, address: false, anniversary: false };
   if (!raw) return out;
   let parsed: unknown = raw;
   if (typeof raw === "string") {

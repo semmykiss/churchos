@@ -1081,7 +1081,7 @@ export async function exportAttendanceWorkbook(user: SessionUser, eventId: strin
   const ws = wb.addWorksheet("Attendance", {
     views: [{ showGridLines: false }],
     // Landscape + fit-to-width so all columns print on one page.
-    pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5 } },
+    pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 } },
   });
 
   ws.columns = [
@@ -1114,7 +1114,7 @@ export async function exportAttendanceWorkbook(user: SessionUser, eventId: strin
 
   const logo = await logoPng();
   if (logo) {
-    const imgId = wb.addImage({ buffer: logo, extension: "png" });
+    const imgId = wb.addImage({ buffer: logo as any, extension: "png" });
     ws.addImage(imgId, { tl: { col: 0.08, row: 0.05 }, ext: { width: 64, height: 64 } });
   }
   ws.getRow(5).height = 8;

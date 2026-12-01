@@ -416,7 +416,7 @@ export async function applyMapping(
 
   // dedupe vs existing people (exact/fuzzy, same logic as Add person) —
   // only for rows that would otherwise be creatable
-  const dupCache = new Map<string, Awaited<ReturnType<typeof checkDuplicates>>>();
+  const dupCache = new Map<string, { id: string; name: string; score: number; kind: "exact" | "fuzzy" } | null>();
   const existingMatches = await Promise.all(
     normalized.map(async (n) => {
       if (n.errors.length) return null;
@@ -582,7 +582,7 @@ export async function commitImport(user: SessionUser, jobId: string, m: { ip?: s
           const existing = await db.person.findFirst({ where: { id: row.duplicateOfId, orgId: user.orgId, deletedAt: null, mergedIntoId: null } });
           if (!existing) throw new Error("Duplicate person no longer exists.");
           const patch: Record<string, unknown> = {};
-          const fill = (field: keyof typeof existing, value: string | undefined) => {
+          const fill = (field: keyof typeof existing, value: string | Date | undefined) => {
             if (!value) return;
             const cur = existing[field];
             if (cur === null || cur === undefined || cur === "") patch[field] = value;
@@ -602,8 +602,6 @@ export async function commitImport(user: SessionUser, jobId: string, m: { ip?: s
           fill("maritalStatus", v.maritalStatus);
           if (v.weddingAnniversary) fill("weddingAnniversary", new Date(v.weddingAnniversary + "T00:00:00Z"));
           fill("occupation", v.occupation);
-          fill("addressLine1", v.addressLine1);
-          fill("city", v.city);
           fill("state", v.state);
           fill("lga", v.lga);
           if (Object.keys(patch).length) {
@@ -630,8 +628,6 @@ export async function commitImport(user: SessionUser, jobId: string, m: { ip?: s
               maritalStatus: v.maritalStatus || undefined,
               weddingAnniversary: v.weddingAnniversary ? new Date(v.weddingAnniversary + "T00:00:00Z") : undefined,
               occupation: v.occupation || undefined,
-              addressLine1: v.addressLine1 || undefined,
-              city: v.city || undefined,
               state: v.state || undefined,
               lga: v.lga || undefined,
               lifecycleStage: v.lifecycleStage || "guest",

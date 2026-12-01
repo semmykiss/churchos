@@ -96,7 +96,7 @@ export async function createOtherReceipt(
       createdByName: user.name,
     },
   });
-  await audit({ orgId: user.orgId, actor: user, action: "receipt.create", entityType: "other_receipt", entityId: receipt.id, after: { receiptNumber, category, amountCents, journalEntryId: entry.id }, ip: meta.ip, userAgent: meta.userAgent });
+  await audit({ orgId: user.orgId, actor: user, action: "receipt.create", entityType: "other_receipt", entityId: receipt.id, after: { receiptNumber, category, amountCents: amount, journalEntryId: entry.id }, ip: meta.ip, userAgent: meta.userAgent });
   return { id: receipt.id, receiptNumber, journalEntryId: entry.id };
 }
 

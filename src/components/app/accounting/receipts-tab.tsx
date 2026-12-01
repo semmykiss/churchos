@@ -87,7 +87,7 @@ function VerificationQueue({ user, canManage }: { user: SessionUser; canManage: 
     catch (e) { toast.error((e as ApiError).message || "Failed to approve batch."); }
   }
   async function approveBulk(ids: string[]) {
-    try { const r = await api.post("/batches/approve-gl-bulk", { batchIds: ids }); toast.success(`Posted ${r.results.filter((x: any) => x.ok).length} of ${r.results.length} batches.`); refresh(); qc.invalidateQueries({ queryKey: ["journal-entries"] }); qc.invalidateQueries({ queryKey: ["accounts"] }); }
+    try { const r = await api.post<{ results: { ok: boolean }[] }>("/batches/approve-gl-bulk", { batchIds: ids }); toast.success(`Posted ${r.results.filter((x) => x.ok).length} of ${r.results.length} batches.`); refresh(); qc.invalidateQueries({ queryKey: ["journal-entries"] }); qc.invalidateQueries({ queryKey: ["accounts"] }); }
     catch (e) { toast.error((e as ApiError).message || "Bulk approve failed."); }
   }
   async function doReject() {
@@ -102,7 +102,7 @@ function VerificationQueue({ user, canManage }: { user: SessionUser; canManage: 
     catch (e) { toast.error((e as ApiError).message || "Failed to approve gift."); }
   }
   async function approveGiftsBulk(ids: string[]) {
-    try { const r = await api.post("/donations/approve-gl-bulk", { donationIds: ids }); const ok = r.results.filter((x: any) => x.ok).length; toast.success(`Posted ${ok} of ${r.results.length} gifts to the GL.`); refresh(); qc.invalidateQueries({ queryKey: ["journal-entries"] }); qc.invalidateQueries({ queryKey: ["accounts"] }); }
+    try { const r = await api.post<{ results: { ok: boolean }[] }>("/donations/approve-gl-bulk", { donationIds: ids }); const ok = r.results.filter((x) => x.ok).length; toast.success(`Posted ${ok} of ${r.results.length} gifts to the GL.`); refresh(); qc.invalidateQueries({ queryKey: ["journal-entries"] }); qc.invalidateQueries({ queryKey: ["accounts"] }); }
     catch (e) { toast.error((e as ApiError).message || "Bulk approve failed."); }
   }
   async function doRejectGift() {

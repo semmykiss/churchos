@@ -141,7 +141,7 @@ export async function exportPeopleV2(
     return SCALAR_COLUMNS[col.id]?.get(p) ?? null;
   };
 
-  let content: string;
+  let content: string | Buffer;
   let mime: string;
   let filename: string;
   const stamp = new Date().toISOString().slice(0, 10);

@@ -888,7 +888,7 @@ export async function getPersonActivity(user: SessionUser, personId: string) {
     select: { id: true, householdLinks: { select: { householdId: true } } },
   });
   if (!person) throw notFound("Person not found.");
-  const tier = tierForTarget(scope, { id: person.id, householdIds: person.householdLinks });
+  const tier = tierForTarget(scope, { id: person.id, householdIds: person.householdLinks.map((l) => l.householdId) });
   const showJourney = profileVisible(tier); // staff / finance / self / parent
   const isSelf = scope.selfPersonId === personId;
   const isGuardian = !scope.isStaff && !isSelf && !!user.personId

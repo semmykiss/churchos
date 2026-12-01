@@ -2,6 +2,7 @@ import { db } from "@/server/db";
 import { expandPermissions } from "@/server/auth";
 import { DEFAULT_MEMBER_PERMISSIONS } from "@/server/services/whatsapp/member-scope";
 import type { SessionUser } from "@/server/permissions";
+import { moduleAccessForRoles } from "@/server/permissions";
 import { aiSettingsFor, buildPersonaPrompt, buildToolSelectionPrompt } from "@/server/services/ai/persona";
 import { filterToolsFor, toolCatalogLines, executeTool } from "@/server/services/ai/tools";
 import { classifyCrisis } from "@/server/services/ai/crisis";
@@ -60,6 +61,15 @@ export async function principalForContact(contact: {
     ? expandPermissions(membership.roleAssignments.map((ra) => ra.role.permissions.map((p) => p.permission)))
     : [...DEFAULT_MEMBER_PERMISSIONS];
 
+  // Mirror the real session shape so permission checks that read module levels
+  // (moduleLevel) behave the same over WhatsApp as in the app.
+  const memberPermissions = [...DEFAULT_MEMBER_PERMISSIONS].map((permission) => ({ permission }));
+  const moduleAccess = moduleAccessForRoles(
+    membership
+      ? membership.roleAssignments.map((ra) => ({ key: ra.role.key, permissions: ra.role.permissions }))
+      : [{ key: "member", permissions: memberPermissions }],
+  );
+
   return {
     sessionId: `wa:${contact.id}`,
     userId: membership?.userId ?? `wa-contact:${contact.id}`,
@@ -74,6 +84,7 @@ export async function principalForContact(contact: {
     roleKeys: membership?.roleAssignments.map((ra) => ra.role.key) ?? [],
     roleNames: [...new Set((membership?.roleAssignments ?? []).map((ra) => ra.role.name))] as string[],
     permissions,
+    moduleAccess,
     amr: "whatsapp",
   };
 }

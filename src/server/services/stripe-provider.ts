@@ -88,19 +88,20 @@ export async function createGiftIntent(input: {
       memo: input.memo ?? "",
     },
   };
+  const intentParams = input.type === "ach"
+    ? {
+        ...common,
+        payment_method_types: ["us_bank_account"],
+        confirm: false, // member authorizes the mandate in-browser
+      }
+    : {
+        ...common,
+        payment_method_types: ["card"],
+        confirm: true,
+        off_session: true, // saved card charged without the member present
+      };
   const intent = await stripe.paymentIntents.create(
-    input.type === "ach"
-      ? {
-          ...common,
-          payment_method_types: ["us_bank_account"],
-          confirm: false, // member authorizes the mandate in-browser
-        }
-      : {
-          ...common,
-          payment_method_types: ["card"],
-          confirm: true,
-          off_session: true, // saved card charged without the member present
-        },
+    intentParams as unknown as Parameters<typeof stripe.paymentIntents.create>[0],
     { idempotencyKey: `gift:${input.idempotencyKey}` },
   );
   if (intent.status === "succeeded") {
@@ -120,7 +121,7 @@ export async function createSetupIntent(customerId: string): Promise<{ clientSec
     customer: customerId,
     payment_method_types: ["card", "us_bank_account"],
     usage: "off_session",
-  });
+  } as unknown as Parameters<typeof stripe.setupIntents.create>[0]);
   return { clientSecret: setup.client_secret ?? "" };
 }
 

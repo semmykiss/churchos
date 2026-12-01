@@ -133,7 +133,7 @@ async function serializeDocs(
     fileName: string; mimeType: string; byteSize: number; scanStatus: string; ownerId: string | null; ownerName: string | null;
     expiresAt: Date | null; reviewAt: Date | null; legalHold: boolean; downloadRestricted: boolean; watermark: boolean;
     lockedById: string | null; lockedByName: string | null; lockedAt: Date | null; viewCount: number; downloadCount: number;
-    approvedByName: string | null; approvedAt: Date | null; workflowNote: string | null; deletedAt: Date | null;
+    approvedByName: string | null; approvedAt: Date | null; workflowNote: string | null; deletedAt: Date | null; deletedByName?: string | null;
     createdAt: Date; updatedAt: Date; tags: { tag: { id: string; name: string; color: string } }[]; acls: { subjectType: string; subjectId: string; level: string }[];
   })[]
 ): Promise<DocumentDTO[]> {
@@ -172,7 +172,7 @@ async function serializeDocs(
       approvedAt: doc.approvedAt?.toISOString() ?? null,
       workflowNote: doc.workflowNote,
       deletedAt: doc.deletedAt?.toISOString() ?? null,
-      deletedByName: doc.deletedByName,
+      deletedByName: doc.deletedByName ?? null,
       createdAt: doc.createdAt.toISOString(),
       updatedAt: doc.updatedAt.toISOString(),
       tags: doc.tags.map((t) => ({ id: t.tag.id, name: t.tag.name, color: t.tag.color })),

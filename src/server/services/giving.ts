@@ -1085,7 +1085,7 @@ export async function setDefaultPaymentMethod(user: SessionUser, id: string, met
   if (!can(user, "giving.give")) throw forbidden("You do not have permission to manage payment methods.");
   const pm = await db.paymentMethod.findFirst({ where: { id, orgId: user.orgId, personId: user.personId ?? "__none__", status: "active" } });
   if (!pm) throw notFound("Payment method not found.");
-  await db.paymentMethod.updateMany({ where: { orgId: user.orgId, personId: user.personId, status: "active" }, data: { isDefault: false } });
+  await db.paymentMethod.updateMany({ where: { orgId: user.orgId, personId: user.personId ?? "__none__", status: "active" }, data: { isDefault: false } });
   await db.paymentMethod.update({ where: { id: pm.id }, data: { isDefault: true } });
   await audit({ orgId: user.orgId, actor: user, action: "payment_method.default", entityType: "payment_method", entityId: pm.id, ip: meta.ip, userAgent: meta.userAgent });
   return { ok: true };
@@ -1285,7 +1285,9 @@ async function giveNowCash(user: SessionUser, input: GiveNowInput, meta: { ip?: 
     };
   }
 
-  const personRow = await db.person.findUnique({ where: { id: user.personId }, select: { firstName: true, lastName: true } });
+  const personRow = user.personId
+    ? await db.person.findUnique({ where: { id: user.personId }, select: { firstName: true, lastName: true } })
+    : null;
   const donorName = personRow ? `${personRow.firstName} ${personRow.lastName}`.trim() : null;
 
   const donation = await db.$transaction(async (tx) => {
