@@ -187,7 +187,6 @@ export default function MeetingsModule({ user }: { user: SessionUser }) {
 
       <CreateMeetingDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={() => invalidate()} />
       <MeetingDetailDialog meetingId={detailId} onClosed={() => { setDetailId(null); invalidate(); }} onJoin={(id) => { setDetailId(null); void openRoom(id); }} />
-      <MeetingDetailDialog meetingId={detailId} onClosed={() => { setDetailId(null); invalidate(); }} onJoin={(id) => { setDetailId(null); void openRoom(id); }} />
 
       {room ? (
         <MeetingRoom
@@ -493,7 +492,14 @@ function MeetingDetailDialog({ meetingId, onClosed, onJoin }: { meetingId: strin
     <Dialog open={!!meetingId} onOpenChange={(o) => { if (!o) onClosed(); }}>
       <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto scroll-slim">
         {q.isLoading || !d || !m ? (
-          <LoadingBlock label="Loading meeting…" />
+          <>
+            {/* DialogContent must always contain a DialogTitle (a11y) — show it visually hidden while loading. */}
+            <DialogHeader className="sr-only">
+              <DialogTitle>Meeting details</DialogTitle>
+              <DialogDescription>Loading meeting…</DialogDescription>
+            </DialogHeader>
+            <LoadingBlock label="Loading meeting…" />
+          </>
         ) : (
           <>
             <DialogHeader>
@@ -585,4 +591,3 @@ function MeetingDetailDialog({ meetingId, onClosed, onJoin }: { meetingId: strin
     </Dialog>
   );
 }
-
