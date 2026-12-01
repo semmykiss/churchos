@@ -138,32 +138,33 @@
   color-scheme: light;
   --radius: 1.25rem; /* raw var kept for chart.tsx compatibility */
 
-  /* Premium semantic tokens — the canvas is a soft blue-gray; every card is a
-     white float on it; the action color is a confident steel blue (#2B6CB0). */
-  --background: #e4e7f0;
+  /* Premium semantic tokens — a crisp near-white canvas, white surfaces with
+     hairline borders, and a confident indigo-blue action color. This reads as
+     an enterprise SaaS workspace rather than a tinted dashboard. */
+  --background: #f4f5f9;
   --surface: #ffffff;
   --surface-elevated: #ffffff;
-  --surface-sunken: #f1f2f8;
-  --border: #dfe2ec;
-  --border-strong: #c8cdda;
-  --text-primary: #15171d;
-  --text-secondary: #4e5361;
-  --text-muted: #858ba0;
-  --primary: #2b6cb0;
-  --primary-hover: #2c5282;
+  --surface-sunken: #eef1f7;
+  --border: #e4e7f0;
+  --border-strong: #cdd4e3;
+  --text-primary: #14161c;
+  --text-secondary: #4b5162;
+  --text-muted: #858ca0;
+  --primary: #2f5be0;
+  --primary-hover: #2448b8;
   --primary-foreground: #ffffff;
   --accent-decorative: #e2554f;
-  --success: #218a6c;
-  --success-bg: #e6f5ef;
-  --warning: #bb7a17;
+  --success: #1f8a6b;
+  --success-bg: #e5f5ef;
+  --warning: #b7791f;
   --warning-bg: #fcf3df;
   --danger: #d94a4a;
   --danger-bg: #fdebeb;
-  --info: #2b6cb0;
-  --info-bg: #e9f0fc;
+  --info: #2f5be0;
+  --info-bg: #eaf0ff;
   --violet: #6d5fd0;
   --violet-bg: #eeecfb;
-  --ring: #2b6cb0;
+  --ring: #2f5be0;
 
   /* White-label hooks (church.branding.* — wired, no admin UI yet) */
   --tenant-primary: var(--primary);
@@ -185,20 +186,20 @@
   --destructive-foreground: #ffffff;
   --input: var(--border);
 
-  --chart-1: #6f8fe8;
+  --chart-1: #5b7ff0;
   --chart-2: #e2605c;
   --chart-3: #e8a83c;
   --chart-4: #3aa88f;
   --chart-5: #8b6ce8;
 
   --sidebar: var(--surface); /* the nav floats as a white rounded panel */
-  --sidebar-foreground: #4e5361;
-  --sidebar-primary: #2b6cb0;
+  --sidebar-foreground: #4b5162;
+  --sidebar-primary: #2f5be0;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: var(--surface-sunken);
-  --sidebar-accent-foreground: #15171d;
-  --sidebar-border: #d3d7e3;
-  --sidebar-ring: #2b6cb0;
+  --sidebar-accent-foreground: #14161c;
+  --sidebar-border: #e4e7f0;
+  --sidebar-ring: #2f5be0;
 }
 
 /* ═══ THEME: Midnight (dark — deep blue-black canvas, floating graphite cards) ═══ */

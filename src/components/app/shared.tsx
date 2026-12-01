@@ -49,12 +49,12 @@ export function EmptyState({ icon: Icon = Inbox, title, description, action }: {
   icon?: React.ElementType; title: string; description?: string; action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center gap-3 py-12 text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
-        <Icon className="h-5.5 w-5.5" aria-hidden />
+    <div className="flex flex-col items-center gap-3 py-10 text-center">
+      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-surface-sunken text-ink-muted ring-1 ring-border">
+        <Icon className="h-5 w-5" aria-hidden />
       </div>
       <div className="space-y-1">
-        <p className="font-display text-base font-semibold text-ink">{title}</p>
+        <p className="font-display text-[15px] font-semibold text-ink">{title}</p>
         {description ? <p className="mx-auto max-w-sm text-sm leading-relaxed text-ink-muted">{description}</p> : null}
       </div>
       {action ? <div className="pt-1">{action}</div> : null}
@@ -64,10 +64,10 @@ export function EmptyState({ icon: Icon = Inbox, title, description, action }: {
 
 export function PageHeader({ title, description, actions }: { title: string; description?: string; actions?: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        <h1 className="font-display text-2xl font-bold tracking-[-0.015em] text-ink">{title}</h1>
-        {description ? <p className="mt-0.5 max-w-2xl text-sm leading-relaxed text-ink-secondary">{description}</p> : null}
+        <h1 className="font-display text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink">{title}</h1>
+        {description ? <p className="mt-1 max-w-2xl text-sm leading-relaxed text-ink-secondary">{description}</p> : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2 no-print">{actions}</div> : null}
     </div>
@@ -75,15 +75,17 @@ export function PageHeader({ title, description, actions }: { title: string; des
 }
 
 /**
- * KPI stat card — TaskFlow-style pastel tile: big centered value, label below,
- * optional icon chip floating top-right. The whole tile is tinted per tone.
+ * KPI stat card — enterprise metric tile: quiet white surface, a small tinted
+ * icon in the corner, a left-aligned label and a prominent tabular value.
+ * Tone only colours the icon and the optional supporting line, never the whole
+ * card, so dashboards stay calm and scannable.
  */
 const STAT_TONES = {
-  default: { card: "border-info/15 bg-info-bg", chip: "bg-surface text-info shadow-sm" },
-  positive: { card: "border-success/15 bg-success-bg", chip: "bg-surface text-success shadow-sm" },
-  warning: { card: "border-warning/20 bg-warning-bg", chip: "bg-surface text-warning shadow-sm" },
-  negative: { card: "border-danger/15 bg-danger-bg", chip: "bg-surface text-danger shadow-sm" },
-  violet: { card: "border-violet/15 bg-violet-bg", chip: "bg-surface text-violet shadow-sm" },
+  default: { chip: "bg-info-bg text-info", sub: "text-ink-muted" },
+  positive: { chip: "bg-success-bg text-success", sub: "text-success" },
+  warning: { chip: "bg-warning-bg text-warning", sub: "text-warning" },
+  negative: { chip: "bg-danger-bg text-danger", sub: "text-danger" },
+  violet: { chip: "bg-violet-bg text-violet", sub: "text-violet" },
 } as const;
 
 export function StatCard({ label, value, sub, icon: Icon, tone = "default" }: {
@@ -95,21 +97,18 @@ export function StatCard({ label, value, sub, icon: Icon, tone = "default" }: {
 }) {
   const toneStyle = STAT_TONES[tone] ?? STAT_TONES.default;
   return (
-    <Card
-      className={cn(
-        "group relative gap-0 overflow-hidden py-5 text-center transition-[box-shadow,transform] duration-150 hover:-translate-y-px hover:shadow-md",
-        toneStyle.card
-      )}
-    >
-      {Icon ? (
-        <span className={cn("absolute right-3.5 top-3.5 flex h-8 w-8 items-center justify-center rounded-full", toneStyle.chip)}>
-          <Icon className="h-4 w-4" aria-hidden />
-        </span>
-      ) : null}
-      <CardContent className="flex flex-col items-center gap-1 px-4">
-        <div className="font-display text-3xl font-bold tabular-nums leading-none text-ink">{value}</div>
-        <div className="text-xs font-medium text-ink-secondary">{label}</div>
-        {sub ? <div className="mt-1.5 text-xs leading-relaxed text-ink-muted">{sub}</div> : null}
+    <Card className="group relative gap-0 overflow-hidden rounded-xl border border-border bg-surface py-4 shadow-none transition-[border-color,box-shadow] duration-150 hover:border-border-strong hover:shadow-xs">
+      <CardContent className="flex items-start justify-between gap-3 px-4">
+        <div className="min-w-0">
+          <p className="truncate text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted">{label}</p>
+          <div className="mt-2 font-display text-2xl font-semibold tabular-nums leading-none tracking-[-0.02em] text-ink">{value}</div>
+          {sub ? <div className={cn("mt-1.5 text-xs leading-snug", toneStyle.sub)}>{sub}</div> : null}
+        </div>
+        {Icon ? (
+          <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", toneStyle.chip)}>
+            <Icon className="h-4 w-4" aria-hidden />
+          </span>
+        ) : null}
       </CardContent>
     </Card>
   );

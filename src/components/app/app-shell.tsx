@@ -89,9 +89,9 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
                     aria-current={isActive ? "page" : undefined}
                     title={m.label}
                     className={cn(
-                      "flex h-10 w-full shrink-0 items-center gap-3 rounded-xl px-3 text-sm transition-all duration-150 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40",
+                      "flex h-10 w-full shrink-0 items-center gap-3 rounded-lg px-3 text-sm transition-all duration-150 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40",
                       isActive
-                        ? "bg-primary font-medium text-primary-foreground shadow-sm"
+                        ? "bg-primary/10 font-semibold text-primary"
                         : "text-ink-secondary hover:bg-surface-sunken hover:text-ink"
                     )}
                   >
@@ -176,7 +176,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
         <div className="flex flex-1 gap-3 sm:gap-4">
 
           {/* ── Desktop sidebar — floating white rounded panel ─────────────── */}
-          <aside className="sticky top-4 z-30 hidden h-[calc(100dvh-2rem)] w-60 shrink-0 flex-col rounded-2xl border border-border/60 bg-surface shadow-sm lg:flex no-print">
+          <aside className="sticky top-4 z-30 hidden h-[calc(100dvh-2rem)] w-60 shrink-0 flex-col rounded-xl border border-border bg-surface shadow-xs lg:flex no-print">
             <div className="px-4 pb-2 pt-4">
               {renderBrand()}
             </div>
@@ -209,7 +209,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
             {/* Sticky scrim wrapper — opaque canvas strip so scrolled content never
                 peeks through the gap above the floating rounded header */}
             <div className="sticky top-0 z-40 -mt-3 bg-background pb-1 pt-3 no-print sm:-mt-4 sm:pt-4">
-              <header className="flex h-16 shrink-0 items-center gap-2 rounded-2xl border border-border/60 bg-surface px-3 shadow-sm sm:px-4">
+              <header className="flex h-16 shrink-0 items-center gap-2 rounded-xl border border-border bg-surface px-3 shadow-xs sm:px-4">
               {mobileNav}
 
               {/* Mobile brand (sidebar is hidden) */}
@@ -237,12 +237,12 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
                 <button
                   type="button"
                   onClick={openPalette}
-                  className="hidden h-10 w-56 items-center gap-2 rounded-full bg-surface-sunken px-4 text-sm text-ink-muted transition-colors hover:bg-surface-sunken/70 lg:flex xl:w-80"
+                  className="hidden h-10 w-56 items-center gap-2 rounded-lg bg-surface-sunken px-4 text-sm text-ink-muted transition-colors hover:bg-surface-sunken/70 lg:flex xl:w-80"
                   aria-label="Open command palette (Ctrl+K)"
                 >
                   <Search className="h-4 w-4 shrink-0" aria-hidden />
                   <span className="flex-1 text-left">Search here…</span>
-                  <kbd className="rounded-full bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-ink-muted shadow-sm">
+                  <kbd className="rounded-md bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-ink-muted shadow-sm">
                     ⌘K
                   </kbd>
                 </button>
@@ -266,7 +266,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"
-                      className="h-10 gap-2.5 rounded-full bg-surface-sunken pl-1.5 pr-2 hover:bg-surface-sunken hover:shadow-md"
+                      className="h-10 gap-2.5 rounded-lg bg-surface-sunken pl-1.5 pr-2 hover:bg-surface-sunken hover:shadow-md"
                       aria-label="Account menu"
                     >
                       <PersonAvatar name={user.name} src={user.photoUrl ?? null} className="h-8 w-8 text-[11px]" />
@@ -344,8 +344,8 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
             {/* Sticky footer (mt-auto pins it to the bottom on short pages) */}
             <footer className="mt-auto no-print">
               <div className="flex flex-col items-center justify-between gap-1.5 px-1 pb-1 pt-1.5 text-[11px] text-ink-muted sm:flex-row">
-                <p>Grace ChMS · local build · data stored on this machine (SQLite)</p>
-                <p>Signed in as {user.name} — {user.roleNames.join(", ")}</p>
+                <p>Grace ChMS · Church management workspace</p>
+                <p>Signed in as {user.name} · {user.roleNames.join(", ")}</p>
               </div>
             </footer>
           </div>

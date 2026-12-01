@@ -11,7 +11,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api";
 import { fmtDateTime } from "@/lib/types";
 import type { SessionUser, MeetingRowDTO, MeetingsDashboardDTO, MeetingDetailDTO } from "@/lib/types";
-import { EmptyState, ErrorBlock, LoadingBlock, PageHeader, StatCard, useApiQuery } from "@/components/app/shared";
+import { ErrorBlock, LoadingBlock, PageHeader, StatCard, useApiQuery } from "@/components/app/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Calendar, CalendarPlus, Radio, Users, Clock, Video, Ban, Pencil } from "lucide-react";
+import { CalendarClock, CalendarPlus, Radio, Users, Clock, Video, Ban, Pencil, Repeat, UserRound, ArrowUpRight, Link2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import MeetingRoom from "@/components/app/meetings/meeting-room";
@@ -47,13 +47,40 @@ function statusBadge(m: MeetingRowDTO) {
   return <Badge variant="outline">Scheduled</Badge>;
 }
 
-function accessBadge(m: MeetingRowDTO) {
-  const map: Record<string, string> = {
-    church_wide: "Church-wide",
-    group: m.groupName ?? "Department",
-    private: "Private",
-  };
-  return <Badge variant="outline" className="text-[10px]">{map[m.accessType] ?? m.accessType}</Badge>;
+function accessLabel(m: MeetingRowDTO): string {
+  if (m.accessType === "church_wide") return "Church-wide";
+  if (m.accessType === "group") return m.groupName ?? "Group";
+  if (m.accessType === "private") return "Private";
+  return m.accessType;
+}
+
+function startLabel(iso: string): string {
+  const diff = new Date(iso).getTime() - Date.now();
+  const mins = Math.round(diff / 60_000);
+  if (mins <= 0) return "Starting now";
+  if (mins < 60) return `Starts in ${mins} min`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `Starts in ${hrs} hr${hrs === 1 ? "" : "s"}`;
+  const days = Math.round(hrs / 24);
+  return `Starts in ${days} day${days === 1 ? "" : "s"}`;
+}
+
+function MeetingStatusPill({ m }: { m: MeetingRowDTO }) {
+  if (m.status === "ongoing") {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden />
+        Live
+      </span>
+    );
+  }
+  if (m.status === "cancelled") {
+    return <span className="rounded-full bg-danger-bg px-2 py-0.5 text-[10px] font-semibold text-danger">Cancelled</span>;
+  }
+  if (m.status === "completed") {
+    return <span className="rounded-full bg-surface-sunken px-2 py-0.5 text-[10px] font-semibold text-ink-muted">Completed</span>;
+  }
+  return <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">Scheduled</span>;
 }
 
 function canJoinNow(m: MeetingRowDTO): boolean {
@@ -147,8 +174,8 @@ export default function MeetingsModule({ user }: { user: SessionUser }) {
         title="Meetings"
         description="Department, ministry, leadership and church-wide audio/video meetings — schedule, host and join in one place."
         actions={
-          <Button onClick={() => setCreateOpen(true)} disabled={!providerConfigured} title={providerConfigured ? "Schedule a meeting" : "Configure LiveKit first (see docs/meetings-module.md)"}>
-            <CalendarPlus className="mr-2 h-4 w-4" aria-hidden /> Schedule meeting
+          <Button onClick={() => setCreateOpen(true)} disabled={!providerConfigured} className="gap-2" title={providerConfigured ? "Schedule a meeting" : "Configure LiveKit first (see docs/meetings-module.md)"}>
+            <CalendarPlus className="h-4 w-4" aria-hidden /> Schedule meeting
           </Button>
         }
       />
@@ -165,65 +192,151 @@ export default function MeetingsModule({ user }: { user: SessionUser }) {
         </div>
       ) : null}
 
-      {/* stats + quick join */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Happening now" value={d?.live.length ?? 0} icon={Radio} tone="positive" />
-        <StatCard label="Upcoming" value={d?.upcoming.length ?? 0} icon={Calendar} />
-        <StatCard label="My invitations" value={d?.invited.length ?? 0} icon={Users} tone="warning" />
-        <StatCard label="Past meetings" value={d?.past.length ?? 0} icon={Clock} />
-      </div>
-
-      <div className="flex flex-wrap items-end gap-3 rounded-xl border p-4">
-        <div className="min-w-60 flex-1 space-y-1.5">
-          <Label htmlFor="join-id">Join with a meeting ID or link</Label>
-          <Input id="join-id" value={joinId} onChange={(e) => setJoinId(e.target.value)} placeholder="e.g. cmwx… or https://…/meetings/cmwx…" />
+      {/* Quick join — one compact control strip, always above the fold */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4 shadow-xs md:flex-row md:items-center md:gap-5">
+        <div className="flex items-center gap-3 md:w-64 md:shrink-0">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <Video className="h-4.5 w-4.5" aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-ink">Join a meeting</p>
+            <p className="text-xs text-ink-muted">Enter a meeting ID or invite link</p>
+          </div>
         </div>
-        <Button variant="outline" onClick={() => void quickJoin()} disabled={!joinId.trim() || !providerConfigured}>
-          <Video className="mr-2 h-4 w-4" aria-hidden /> Join
-        </Button>
+        <div className="flex flex-1 flex-col gap-2 sm:flex-row">
+          <div className="relative flex-1">
+            <Link2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" aria-hidden />
+            <Input
+              id="join-id"
+              value={joinId}
+              onChange={(e) => setJoinId(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") void quickJoin(); }}
+              placeholder="meeting ID or https://…/meetings/…"
+              className="h-10 pl-9"
+              aria-label="Meeting ID or link"
+            />
+          </div>
+          <Button className="h-10 shrink-0 gap-2" onClick={() => void quickJoin()} disabled={!joinId.trim() || !providerConfigured}>
+            <Video className="h-4 w-4" aria-hidden /> Join meeting
+          </Button>
+        </div>
       </div>
 
-      {/* live */}
-      <MeetingSection
-        title="Happening now"
-        icon={<Radio className="h-4 w-4 text-emerald-500" aria-hidden />}
-        rows={d?.live ?? []}
-        emptyLabel="No meetings are running right now."
-        onJoin={(m) => void openRoom(m.id)}
-        onOpen={setDetailId}
-      />
+      {/* KPI tiles */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <StatCard label="Happening now" value={d?.live.length ?? 0} sub="live right now" icon={Radio} tone="positive" />
+        <StatCard label="Upcoming" value={d?.upcoming.length ?? 0} sub="scheduled" icon={CalendarClock} />
+        <StatCard label="Invitations" value={d?.invited.length ?? 0} sub="awaiting response" icon={Users} tone="warning" />
+        <StatCard label="Past meetings" value={d?.past.length ?? 0} sub="completed" icon={Clock} tone="violet" />
+      </div>
 
-      {/* invited */}
-      {(d?.invited.length ?? 0) > 0 ? (
-        <MeetingSection
-          title="Invited to"
-          icon={<Users className="h-4 w-4 text-amber-500" aria-hidden />}
-          rows={d?.invited ?? []}
-          emptyLabel=""
-          onJoin={(m) => void openRoom(m.id)}
-          onOpen={setDetailId}
-        />
-      ) : null}
+      {/* Main content + right rail */}
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="space-y-7">
+          <MeetingSection
+            title="Happening now"
+            icon={Radio}
+            live
+            rows={d?.live ?? []}
+            emptyLabel="No meetings are running right now."
+            onJoin={(m) => void openRoom(m.id)}
+            onOpen={setDetailId}
+          />
+          <MeetingSection
+            title="Upcoming"
+            icon={CalendarClock}
+            rows={d?.upcoming ?? []}
+            emptyLabel="Nothing scheduled — use Schedule meeting to plan the next one."
+            onJoin={(m) => void openRoom(m.id)}
+            onOpen={setDetailId}
+          />
+          <MeetingSection
+            title="Past"
+            icon={Clock}
+            rows={d?.past ?? []}
+            emptyLabel="No completed meetings yet."
+            onJoin={() => undefined as unknown as void}
+            onOpen={setDetailId}
+          />
+        </div>
 
-      {/* upcoming */}
-      <MeetingSection
-        title="Upcoming"
-        icon={<Calendar className="h-4 w-4 text-sky-500" aria-hidden />}
-        rows={d?.upcoming ?? []}
-        emptyLabel="Nothing scheduled — use Schedule meeting to plan the next one."
-        onJoin={(m) => void openRoom(m.id)}
-        onOpen={setDetailId}
-      />
+        <aside className="space-y-4">
+          <div className="rounded-xl border border-border bg-surface p-4 shadow-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">Video service</p>
+                <h2 className="mt-1 font-display text-base font-semibold tracking-[-0.01em] text-ink">LiveKit Cloud</h2>
+              </div>
+              <span className={cn(
+                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold",
+                providerConfigured ? "bg-success-bg text-success" : "bg-warning-bg text-warning",
+              )}>
+                <span className={cn("h-1.5 w-1.5 rounded-full", providerConfigured ? "bg-success" : "bg-warning")} aria-hidden />
+                {providerConfigured ? "Connected" : "Not configured"}
+              </span>
+            </div>
+            <dl className="mt-4 space-y-2.5 text-sm">
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-ink-muted">Waiting room</dt>
+                <dd className="font-medium text-ink">{providerConfigured ? "Per meeting" : "—"}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-ink-muted">Join window</dt>
+                <dd className="font-medium text-ink">10 min before</dd>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <dt className="text-ink-muted">Access</dt>
+                <dd className="font-medium text-ink">Secure tokens</dd>
+              </div>
+            </dl>
+          </div>
 
-      {/* past */}
-      <MeetingSection
-        title="Past"
-        icon={<Clock className="h-4 w-4 text-muted-foreground" aria-hidden />}
-        rows={d?.past ?? []}
-        emptyLabel="No completed meetings yet."
-        onJoin={() => undefined as unknown as void}
-        onOpen={setDetailId}
-      />
+          <div className="rounded-xl border border-border bg-surface p-4 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 font-display text-sm font-semibold text-ink">
+                <Users className="h-4 w-4 text-warning" aria-hidden /> Invitations
+              </h2>
+              <Badge variant="secondary">{d?.invited.length ?? 0}</Badge>
+            </div>
+            <div className="mt-3 space-y-1.5">
+              {(d?.invited ?? []).length === 0 ? (
+                <p className="rounded-lg bg-surface-sunken px-3 py-4 text-center text-xs leading-relaxed text-ink-muted">
+                  You&apos;re all caught up — no pending invitations.
+                </p>
+              ) : (
+                (d?.invited ?? []).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setDetailId(m.id)}
+                    className="flex w-full items-center gap-2.5 rounded-lg border border-transparent px-2 py-2 text-left transition-colors outline-none hover:border-border hover:bg-surface-sunken focus-visible:ring-[3px] focus-visible:ring-ring/40"
+                  >
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-warning-bg text-warning">
+                      <CalendarClock className="h-4 w-4" aria-hidden />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-ink">{m.title}</span>
+                      <span className="block truncate text-[11px] text-ink-muted">{fmtDateTime(m.scheduledAt)}</span>
+                    </span>
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-border bg-surface p-4 shadow-xs">
+            <h2 className="flex items-center gap-2 font-display text-sm font-semibold text-ink">
+              <ShieldCheck className="h-4 w-4 text-primary" aria-hidden /> Meeting tips
+            </h2>
+            <ul className="mt-3 space-y-2.5 text-xs leading-relaxed text-ink-muted">
+              <li className="flex gap-2"><span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/60" aria-hidden /> Joining opens 10 minutes before the scheduled start.</li>
+              <li className="flex gap-2"><span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/60" aria-hidden /> Hosts admit people from the waiting room during the call.</li>
+              <li className="flex gap-2"><span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/60" aria-hidden /> Recordings need egress storage configured on LiveKit.</li>
+            </ul>
+          </div>
+        </aside>
+      </div>
 
       <CreateMeetingDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={() => invalidate()} />
       <MeetingDetailDialog meetingId={detailId} onClosed={() => { setDetailId(null); invalidate(); }} onJoin={(id) => { setDetailId(null); void openRoom(id); }} />
@@ -261,55 +374,131 @@ export default function MeetingsModule({ user }: { user: SessionUser }) {
 
 // ── section renderer ─────────────────────────────────────────────────────────
 
-function MeetingSection({ title, icon, rows, emptyLabel, onJoin, onOpen }: {
+function MeetingSection({ title, icon: Icon, rows, emptyLabel, onJoin, onOpen, live }: {
   title: string;
-  icon: React.ReactNode;
+  icon: React.ComponentType<{ className?: string }>;
   rows: MeetingRowDTO[];
   emptyLabel: string;
   onJoin: (m: MeetingRowDTO) => void;
   onOpen: (id: string) => void;
+  live?: boolean;
 }) {
-  if (rows.length === 0 && emptyLabel) {
-    return (
-      <div>
-        <p className="mb-2 flex items-center gap-2 text-sm font-semibold">{icon} {title}</p>
-        <EmptyState icon={Calendar} title={`No ${title.toLowerCase()}`} description={emptyLabel} />
-      </div>
-    );
-  }
-  if (rows.length === 0) return null;
   return (
-    <div>
-      <p className="mb-2 flex items-center gap-2 text-sm font-semibold">{icon} {title}</p>
-      <div className="space-y-2">
-        {rows.map((m) => (
-          <div key={m.id} className={cn("row-hover flex flex-col gap-2 rounded-xl border p-3.5 sm:flex-row sm:items-center sm:justify-between", m.status === "ongoing" && "border-emerald-400/60")}>
-            <button type="button" onClick={() => onOpen(m.id)} className="min-w-0 flex-1 text-left">
-              <p className="flex flex-wrap items-center gap-2 font-medium">
-                {m.title}
-                {statusBadge(m)}
-                {accessBadge(m)}
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {fmtDateTime(m.scheduledAt)} · {m.durationMins} mins · host {m.hostName ?? "—"}
-                {m.recurrence && m.recurrence !== "none" ? ` · repeats ${m.recurrence}` : ""}
-                {m.participantCount ? ` · ${m.participantCount} in call` : ""}
-              </p>
-            </button>
-            <div className="flex shrink-0 items-center gap-2">
-              {m.status !== "cancelled" && m.status !== "completed" ? (
-                <Button size="sm" variant={canJoinNow(m) ? "default" : "outline"} disabled={!canJoinNow(m) || !m.isHost && m.accessType === "private" && m.myStatus === null} onClick={() => onJoin(m)}>
-                  {m.status === "ongoing" ? "Join now" : canJoinNow(m) ? "Join" : "Open"}
-                </Button>
-              ) : null}
-              <Button size="sm" variant="ghost" onClick={() => onOpen(m.id)}>
-                Details
-              </Button>
-            </div>
+    <section className="space-y-3" aria-label={title}>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-sunken text-ink-secondary">
+            <Icon className="h-4 w-4" aria-hidden />
+          </span>
+          <div>
+            <h2 className="font-display text-[15px] font-semibold tracking-[-0.01em] text-ink">{title}</h2>
+            <p className="text-[11px] text-ink-muted">
+              {rows.length === 0 ? "No meetings" : `${rows.length} meeting${rows.length === 1 ? "" : "s"}`}
+            </p>
           </div>
-        ))}
+        </div>
+        {live && rows.length > 0 ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden /> Live
+          </span>
+        ) : null}
       </div>
-    </div>
+
+      {rows.length === 0 ? (
+        <div className="flex items-center gap-3 rounded-xl border border-dashed border-border-strong/60 bg-surface/60 px-4 py-4">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-ink-muted">
+            <Icon className="h-4 w-4" aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-ink">No {title.toLowerCase()}</p>
+            <p className="text-xs leading-relaxed text-ink-muted">{emptyLabel}</p>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {rows.map((m) => (
+            <MeetingRow key={m.id} m={m} onJoin={onJoin} onOpen={onOpen} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function MeetingRow({ m, onJoin, onOpen }: { m: MeetingRowDTO; onJoin: (m: MeetingRowDTO) => void; onOpen: (id: string) => void }) {
+  const live = m.status === "ongoing";
+  const ended = m.status === "completed" || m.status === "cancelled";
+  const starts = new Date(m.scheduledAt);
+  const mon = starts.toLocaleDateString("en-US", { month: "short" }).toUpperCase();
+  const day = starts.toLocaleDateString("en-US", { day: "2-digit" });
+  const time = starts.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const joinable = !ended && canJoinNow(m);
+
+  return (
+    <article
+      className={cn(
+        "group flex gap-3 rounded-xl border bg-surface p-4 shadow-xs transition-all sm:gap-4",
+        live ? "border-emerald-300/70 dark:border-emerald-500/40" : "border-border hover:border-border-strong hover:shadow-sm",
+      )}
+    >
+      <div
+        className={cn(
+          "flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl border text-center",
+          live
+            ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+            : "border-border bg-surface-sunken text-ink",
+        )}
+      >
+        <span className="text-[9px] font-bold uppercase tracking-[0.12em] opacity-70">{mon}</span>
+        <span className="text-lg font-bold leading-none tabular-nums">{day}</span>
+      </div>
+
+      <div className="flex min-w-0 flex-1 flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="truncate text-[15px] font-semibold text-ink">{m.title}</h3>
+            <MeetingStatusPill m={m} />
+            <span className="rounded-full border border-border px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+              {accessLabel(m)}
+            </span>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted">
+            <span className="inline-flex items-center gap-1">
+              <Clock className="h-3.5 w-3.5" aria-hidden /> {time} · {m.durationMins} min
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <UserRound className="h-3.5 w-3.5" aria-hidden /> {m.hostName ?? "—"}
+            </span>
+            {m.groupName ? (
+              <span className="inline-flex items-center gap-1">
+                <Users className="h-3.5 w-3.5" aria-hidden /> {m.groupName}
+              </span>
+            ) : null}
+            {m.recurrence && m.recurrence !== "none" ? (
+              <span className="inline-flex items-center gap-1">
+                <Repeat className="h-3.5 w-3.5" aria-hidden /> {m.recurrence}
+              </span>
+            ) : null}
+          </div>
+          {live && m.participantCount ? (
+            <p className="mt-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">{m.participantCount} in the room</p>
+          ) : !ended && !joinable ? (
+            <p className="mt-1 text-[11px] font-medium text-primary">{startLabel(m.scheduledAt)}</p>
+          ) : null}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {joinable ? (
+            <Button size="sm" onClick={() => onJoin(m)} className="gap-1.5">
+              <Video className="h-3.5 w-3.5" aria-hidden /> {live ? "Join now" : "Join"}
+            </Button>
+          ) : null}
+          <Button size="sm" variant="outline" onClick={() => onOpen(m.id)} className="gap-1.5">
+            Details <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+          </Button>
+        </div>
+      </div>
+    </article>
   );
 }
 
