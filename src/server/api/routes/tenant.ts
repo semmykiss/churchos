@@ -7,6 +7,7 @@ import {
   checkSignupRateLimit,
   onboardingStatusFor,
   brandingForSubdomain,
+  brandingForOrg,
 } from "@/server/services/tenant/onboarding";
 import {
   complianceQueue,
@@ -17,6 +18,7 @@ import {
   issueDocumentAccessUrl,
 } from "@/server/services/tenant/compliance";
 import { verifyDocumentToken } from "@/server/services/tenant/crypto";
+import { serveOrgLogo } from "@/server/services/documents";
 import { suggestSubdomains, subdomainAvailable, validateSubdomain, TENANT_URL_BASE } from "@/server/services/tenant/subdomain";
 import { NIGERIAN_STATES, STATE_LGAS, NIGERIAN_BANKS, DENOMINATIONS, ID_TYPES, DPA_VERSION, DPA_SUMMARY } from "@/lib/nigeria";
 import { optArr, optBool, optNum, optObj, optStr } from "@/server/api/body";
@@ -111,6 +113,22 @@ export function registerTenantRoutes() {
       if (!subdomain) throw badRequest("Provide a subdomain.");
       return brandingForSubdomain(subdomain);
     },
+  });
+
+  // Signed-in church branding (fresh signed logo URL for the app shell).
+  route({
+    method: "GET",
+    pattern: "branding/current",
+    permission: "",
+    handler: async (ctx) => brandingForOrg(ctx.user!.orgId),
+  });
+
+  // Public, stable church logo (guest join pages, login chip, workspace shell).
+  route({
+    method: "GET",
+    pattern: "branding/logo/:orgId",
+    isPublic: true,
+    handler: async ({ params }) => serveOrgLogo(params.orgId),
   });
 
   // ── public: THE atomic creation endpoint (spec §5) ─────────────────────────

@@ -1794,9 +1794,10 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
       headPastorName: orgDraft.headPastorName || null,
       headPastorPhone: orgDraft.headPastorPhone || null,
       headPastorEmail: orgDraft.headPastorEmail || null,
-      settings: logoStorageKeyRef.current
-        ? { logoStorageKey: logoStorageKeyRef.current }
-        : { logoUrl: logoDraftRef.current.trim() || null },
+      settings: {
+        logoStorageKey: logoStorageKeyRef.current ?? null,
+        logoUrl: logoStorageKeyRef.current ? null : (logoDraftRef.current.trim() || null),
+      },
     }),
     onSuccess: () => {
       toast.success("Church profile saved.");
@@ -1918,6 +1919,19 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
                     onClick={() => saveProfileMut.mutate()}
                   >
                     <Save /> {savingProfile ? "Saving…" : "Save profile"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={!isOwner || savingProfile || (!logoDraft.trim() && !logoStorageKey)}
+                    onClick={() => {
+                      setLogoDraft("");
+                      logoDraftRef.current = "";
+                      setLogoStorageKey(null);
+                      saveProfileMut.mutate();
+                    }}
+                  >
+                    Remove logo
                   </Button>
                 </div>
                 <Input

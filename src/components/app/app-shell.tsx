@@ -15,6 +15,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { moduleLevel, type SessionUser } from "@/lib/types";
 import { canDo } from "@/lib/types";
+import { api } from "@/lib/api";
 import { GROUP_LABELS, modulesFor, type ModuleDef } from "@/components/app/module-registry";
 import NotificationBell from "@/components/app/notifications/notification-bell";
 import { InstallAppButton } from "@/components/app/pwa/install-button";
@@ -45,6 +46,7 @@ interface ShellProps {
 export default function AppShell({ user, active, onNavigate, onLogout, children }: ShellProps) {
   const [navOpen, setNavOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [orgLogoUrl, setOrgLogoUrl] = useState<string | null>(null);
   const reduce = useReducedMotion();
   const mods = modulesFor(user);
   const current: ModuleDef | undefined = mods.find((m) => m.key === active) ?? mods[0];
@@ -66,6 +68,28 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
     window.addEventListener("chms:navigate", onNav);
     return () => window.removeEventListener("chms:navigate", onNav);
   }, [mods, onNavigate]);
+
+  // Church logo for the brand block — signed file URLs expire, so refresh
+  // periodically while the workspace stays open.
+  useEffect(() => {
+    let stopped = false;
+    const load = () => {
+      api
+        .get<{ found: boolean; logoUrl?: string | null }>("/branding/current")
+        .then((res) => {
+          if (!stopped && res.found) setOrgLogoUrl(res.logoUrl ?? null);
+        })
+        .catch(() => {
+          /* keep the placeholder mark */
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 4 * 60 * 1000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   /* Shared nav items (desktop rail + mobile sheet) — JSX render fn, not a component */
   function renderNavItems(onPicked?: () => void) {
@@ -124,14 +148,19 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
   function renderBrand(compact?: boolean) {
     return (
       <div className="flex min-w-0 items-center gap-2.5">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-          <Church className="h-4.5 w-4.5" aria-hidden />
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-primary text-primary-foreground shadow-sm">
+          {orgLogoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={orgLogoUrl} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <Church className="h-4.5 w-4.5" aria-hidden />
+          )}
         </span>
         <div className="min-w-0 leading-tight">
-          <p className="truncate font-display text-sm font-bold tracking-[-0.01em] text-ink">Grace ChMS</p>
+          <p className="truncate font-display text-sm font-bold tracking-[-0.01em] text-ink">{user.orgName}</p>
           {!compact ? (
             <p className="flex items-center gap-1 truncate text-[11px] text-ink-muted">
-              <MapPin className="h-3 w-3 shrink-0" aria-hidden /> {user.orgName} — {user.campusName ?? "Main campus"}
+              <MapPin className="h-3 w-3 shrink-0" aria-hidden /> {user.campusName ?? "Main campus"}
             </p>
           ) : null}
         </div>

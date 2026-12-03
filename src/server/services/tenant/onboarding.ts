@@ -555,6 +555,25 @@ function safeParse(json: string): unknown {
   try { return JSON.parse(json); } catch { return null; }
 }
 
+/** Authenticated branding lookup for the signed-in church (app shell etc.). */
+export async function brandingForOrg(orgId: string) {
+  const org = await db.organization.findFirst({
+    where: { id: orgId, deletedAt: null },
+    select: { id: true, name: true, slug: true, status: true, denomination: true, settings: true },
+  });
+  if (!org) return { found: false as const };
+  const logoUrl = await resolveOrgLogoUrl(org.id, org.settings ? (JSON.parse(org.settings) as Record<string, unknown>) : null);
+  return {
+    found: true as const,
+    name: org.name,
+    subdomain: org.slug,
+    url: tenantUrl(org.slug),
+    status: org.status,
+    denomination: org.denomination,
+    logoUrl,
+  };
+}
+
 /** Public branding lookup used by the subdomain middleware / login page. */
 export async function brandingForSubdomain(subdomain: string) {
   const clean = slugifySubdomain(subdomain);

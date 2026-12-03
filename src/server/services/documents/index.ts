@@ -240,10 +240,56 @@ export async function resolveOrgLogoUrl(orgId: string, settings: string | Record
       orderBy: { version: "desc" },
       select: { id: true },
     });
-    if (version) return signedFileUrl(version.id).url;
+    // Stable public endpoint: the logo is used on guest pages, login screens
+    // and the workspace shell, where no session (or a stale signed URL) exists.
+    if (version) return `/api/v1/branding/logo/${orgId}`;
   }
   const logoUrl = typeof s.logoUrl === "string" ? s.logoUrl.trim() : "";
   return logoUrl || null;
+}
+
+/**
+ * Public church-logo streaming. Branding assets are, by definition, public —
+ * exposing a stable URL avoids 5-minute signed-link expiry on guest pages and
+ * the app shell. Uploaded logos still live in the private DMS bucket; only the
+ * bytes for the org's declared logo key are served here.
+ */
+export async function serveOrgLogo(orgId: string): Promise<Response> {
+  const org = await db.organization.findFirst({
+    where: { id: orgId, deletedAt: null },
+    select: { settings: true },
+  });
+  if (!org) throw notFound("Logo not found.");
+  let s: Record<string, unknown> = {};
+  try { s = org.settings ? (JSON.parse(org.settings) as Record<string, unknown>) : {}; } catch { s = {}; }
+
+  const storageKey = typeof s.logoStorageKey === "string" ? s.logoStorageKey.trim() : "";
+  if (storageKey) {
+    const version = await db.documentVersion.findFirst({
+      where: { orgId, storageKey, document: { deletedAt: null } },
+      orderBy: { version: "desc" },
+      select: { storageKey: true, mimeType: true },
+    });
+    if (version) {
+      const buffer = await storage.get(version.storageKey).catch(() => null);
+      if (buffer) {
+        return new Response(new Uint8Array(buffer), {
+          headers: {
+            "content-type": version.mimeType || "image/png",
+            "content-length": String(buffer.length),
+            "cache-control": "public, max-age=300",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      }
+    }
+  }
+
+  const external = typeof s.logoUrl === "string" ? s.logoUrl.trim() : "";
+  if (external) {
+    return new Response(null, { status: 302, headers: { location: external, "cache-control": "public, max-age=300" } });
+  }
+  throw notFound("No logo is configured for this church.");
 }
 
 // ═══════════════════════════ LIST + STATS ═════════════════════════════════════
