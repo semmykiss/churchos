@@ -284,6 +284,7 @@ function registerModules(): Promise<void> {
       const { registerSearchRoutes } = await import("@/server/api/routes/search");
       const { registerPublicGivingRoutes } = await import("@/server/api/routes/public-giving");
       const { registerPublicEventRoutes } = await import("@/server/api/routes/public-events");
+      const { registerCampaignRoutes } = await import("@/server/api/routes/campaigns");
       registerAuthRoutes();
       registerProfileRoutes();
       registerPeopleRoutes();
@@ -314,6 +315,7 @@ function registerModules(): Promise<void> {
       registerSearchRoutes();
       registerPublicGivingRoutes();
       registerPublicEventRoutes();
+      registerCampaignRoutes();
       registerPipelineRoutes();
       registerAiBeyondRoutes();
       registerPublicFormRoutes();

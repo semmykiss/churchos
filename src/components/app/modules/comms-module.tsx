@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, qs } from "@/lib/api";
 import ChatTab from "@/components/app/chat/chat-tab";
+import { CampaignsTab } from "@/components/app/modules/comms/campaigns-tab";
 import {
   LIFECYCLE_STAGES,
   STAGE_LABELS,
@@ -78,6 +79,7 @@ import {
   MessagesSquare,
   Send,
   ShieldCheck,
+  Sparkles,
   Shuffle,
   Users,
 } from "lucide-react";
@@ -174,6 +176,11 @@ export default function CommsModule({ user }: ModuleProps) {
               <Send className="h-4 w-4" /> New message
             </TabsTrigger>
           )}
+          {canViewMessages && canSendAny && (
+            <TabsTrigger value="campaigns" className="gap-1.5">
+              <Sparkles className="h-4 w-4" /> Campaigns
+            </TabsTrigger>
+          )}
           {canConsent && (
             <TabsTrigger value="consent" className="gap-1.5">
               <ShieldCheck className="h-4 w-4" /> Consent ledger
@@ -193,6 +200,11 @@ export default function CommsModule({ user }: ModuleProps) {
         {canViewMessages && canSendAny && (
           <TabsContent value="new" className="mt-4">
             <NewMessageTab user={user} onSent={() => setTab("messages")} />
+          </TabsContent>
+        )}
+        {canViewMessages && canSendAny && (
+          <TabsContent value="campaigns" className="mt-4">
+            <CampaignsTab canSend={canSendAny} />
           </TabsContent>
         )}
         {canConsent && (
