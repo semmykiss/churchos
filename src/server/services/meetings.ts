@@ -5,6 +5,7 @@ import { ApiError, badRequest, forbidden, notFound } from "@/server/http";
 import { audit } from "@/server/audit";
 import { pushNotifications } from "@/server/services/notifications";
 import { deliverEmail, emailActive } from "@/server/services/integrations";
+import { resolveOrgLogoUrl } from "@/server/services/documents";
 import { j } from "@/server/audit";
 
 /**
@@ -91,6 +92,8 @@ export interface MeetingRow {
   waitingRoom: boolean;
   recordingEnabled: boolean;
   guestAccess: boolean;
+  /** Public path external guests use to join (null unless guest access is on). */
+  guestJoinPath: string | null;
   recurrence: string | null;
   hostName: string | null;
   isHost: boolean;
@@ -126,6 +129,7 @@ function serializeMeeting(
     waitingRoom: m.waitingRoom,
     recordingEnabled: m.recordingEnabled,
     guestAccess: m.guestAccess,
+    guestJoinPath: m.guestAccess ? `/join/${m.id}` : null,
     recurrence: m.recurrence,
     hostName: m.createdByName,
     isHost: m.createdByMembershipId === user.membershipId,
@@ -701,15 +705,8 @@ export async function issueJoinToken(user: SessionUser, meetingId: string) {
   };
 }
 
-/** Guest join (meetings with guestAccess): no session — meeting link + access code. */
-export async function guestJoinToken(meetingId: string, input: { name?: string; password?: string }) {
-  const meeting = await db.meeting.findFirst({ where: { id: meetingId, orgId: { not: "" } } });
-  if (!meeting || meeting.status === "cancelled" || meeting.status === "completed") throw notFound("Meeting not found.");
-  if (!meeting.guestAccess) throw forbidden("This meeting does not allow guests.");
-  if (meeting.password && input.password?.trim() !== (meeting.password ?? "")) throw badRequest("Incorrect meeting access code.");
-  const cfg = requireLiveKit();
-  const name = input.name?.trim().slice(0, 60) || "Guest";
-  const identity = `guest-${randomUUID().slice(0, 8)}`;
+/** Build a guest LiveKit JWT for a meeting (no session required). */
+async function guestTokenFor(cfg: LiveKitConfig, meeting: { id: string; durationMins: number }, identity: string, name: string) {
   const sdk = await import("livekit-server-sdk");
   const sdkNs = sdk as unknown as { AccessToken?: unknown; default?: { AccessToken: unknown } };
   const AccessTokenCtor = (sdkNs.AccessToken ?? sdkNs.default?.AccessToken) as new (
@@ -723,10 +720,97 @@ export async function guestJoinToken(meetingId: string, input: { name?: string; 
   if (typeof guestJwt !== "string" || guestJwt.split(".").length !== 3) {
     throw new ApiError(503, "provider_broken", "LiveKit SDK returned an invalid token.");
   }
+  return guestJwt;
+}
+
+/** Public meeting summary for the guest landing page — only when guest access is on. */
+export async function guestMeetingInfo(meetingId: string) {
+  const meeting = await db.meeting.findFirst({ where: { id: meetingId } });
+  if (!meeting || !meeting.guestAccess || meeting.status === "cancelled") throw notFound("Meeting not found.");
+  const org = await db.organization.findUnique({ where: { id: meeting.orgId }, select: { name: true, settings: true } });
+  const logoUrl = org ? await resolveOrgLogoUrl(meeting.orgId, org.settings) : null;
+  return {
+    id: meeting.id,
+    title: meeting.title,
+    scheduledAt: meeting.scheduledAt.toISOString(),
+    durationMins: meeting.durationMins,
+    status: meeting.status,
+    waitingRoom: meeting.waitingRoom,
+    hasPassword: !!meeting.password,
+    orgName: org?.name ?? "Church",
+    orgLogoUrl: logoUrl,
+    providerConfigured: !!liveKitConfig(),
+  };
+}
+
+/**
+ * Guest join (meetings with guestAccess): no session — meeting link + access code.
+ * When a waiting room is enabled the guest gets a participant row but NO media
+ * token until the host admits them (see guestJoinStatus).
+ */
+export async function guestJoinToken(meetingId: string, input: { name?: string; password?: string }) {
+  const meeting = await db.meeting.findFirst({ where: { id: meetingId } });
+  if (!meeting || meeting.status === "cancelled" || meeting.status === "completed") throw notFound("Meeting not found.");
+  if (!meeting.guestAccess) throw forbidden("This meeting does not allow guests.");
+  if (meeting.password && input.password?.trim() !== (meeting.password ?? "")) throw badRequest("Incorrect meeting access code.");
+  const cfg = requireLiveKit();
+  const name = input.name?.trim().slice(0, 60) || "Guest";
+  const roomName = `${LIVEKIT_ROOM_PREFIX}${meeting.id}`;
+
+  if (meeting.waitingRoom) {
+    const participant = await db.meetingParticipant.create({
+      data: { orgId: meeting.orgId, meetingId: meeting.id, name, role: "participant", status: "waiting" },
+    });
+    // Notify the host that someone is in the waiting room.
+    const host = await db.meetingParticipant.findFirst({ where: { meetingId: meeting.id, role: "host" }, select: { userId: true } });
+    if (host?.userId) {
+      await pushNotifications({
+        orgId: meeting.orgId,
+        userIds: [host.userId],
+        module: "meetings",
+        type: "meeting_waiting",
+        title: `${name} is waiting to join`,
+        body: `"${meeting.title}" — admit them from the host controls.`,
+        entityType: "meeting",
+        entityId: meeting.id,
+        linkModule: "meetings",
+      });
+    }
+    return { waiting: true, participantId: participant.id, roomName, url: cfg.url, title: meeting.title };
+  }
+
+  const identity = `guest-${randomUUID().slice(0, 8)}`;
+  const token = await guestTokenFor(cfg, meeting, identity, name);
   await db.meetingParticipant.create({
-    data: { orgId: meeting.orgId, meetingId: meeting.id, name, role: "participant", status: meeting.waitingRoom ? "waiting" : "joined", joinedAt: meeting.waitingRoom ? null : new Date() },
+    data: { orgId: meeting.orgId, meetingId: meeting.id, name, role: "participant", status: "joined", joinedAt: new Date() },
   });
-  return { token: guestJwt, url: cfg.url, roomName: `${LIVEKIT_ROOM_PREFIX}${meeting.id}`, identity, isHost: false, waiting: meeting.waitingRoom };
+  return { waiting: false, token, url: cfg.url, roomName, identity, isHost: false };
+}
+
+/** Poll a waiting guest's admission; issues the media token once the host admits. */
+export async function guestJoinStatus(meetingId: string, participantId: string) {
+  const meeting = await db.meeting.findFirst({ where: { id: meetingId } });
+  if (!meeting || !meeting.guestAccess || meeting.status === "cancelled") throw notFound("Meeting not found.");
+  const participant = await db.meetingParticipant.findFirst({ where: { id: participantId, meetingId } });
+  if (!participant) throw notFound("Guest participant not found.");
+  if (participant.status !== "admitted" && participant.status !== "joined") {
+    return { admitted: false, status: participant.status };
+  }
+  const cfg = requireLiveKit();
+  if (participant.status === "admitted") {
+    await db.meetingParticipant.update({ where: { id: participant.id }, data: { status: "joined", joinedAt: new Date() } });
+  }
+  const identity = `guest-${participant.id.slice(-8)}`;
+  const token = await guestTokenFor(cfg, meeting, identity, participant.name || "Guest");
+  return {
+    admitted: true,
+    status: "joined",
+    token,
+    url: cfg.url,
+    roomName: `${LIVEKIT_ROOM_PREFIX}${meeting.id}`,
+    identity,
+    isHost: false,
+  };
 }
 
 export async function admitParticipant(user: SessionUser, meetingId: string, participantId: string) {

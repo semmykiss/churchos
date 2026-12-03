@@ -10,6 +10,8 @@ import {
   joinMeeting,
   issueJoinToken,
   guestJoinToken,
+  guestMeetingInfo,
+  guestJoinStatus,
   admitParticipant,
   declineInvite,
   endMeeting,
@@ -208,13 +210,27 @@ export function registerMeetingRoutes() {
     handler: async ({ user, params }) => stopRecording(user!, params.id),
   });
 
-  // Guest join â€” public (no session): guarded by guestAccess + optional access
+  // Guest join — public (no session): guarded by guestAccess + optional access
   // code + LiveKit token. Meeting ids are unguessable cuids.
+  route({
+    method: "GET",
+    pattern: "meetings/:id/guest-info",
+    isPublic: true,
+    handler: async ({ params }) => guestMeetingInfo(params.id),
+  });
+
   route({
     method: "POST",
     pattern: "meetings/:id/guest-token",
     isPublic: true,
     handler: async ({ params, body }) =>
       guestJoinToken(params.id, { name: optStr(body?.name), password: optStr(body?.password) }),
+  });
+
+  route({
+    method: "GET",
+    pattern: "meetings/:id/guest-status/:participantId",
+    isPublic: true,
+    handler: async ({ params }) => guestJoinStatus(params.id, params.participantId),
   });
 }

@@ -74,7 +74,10 @@ Joining rules: church-wide = any active member; group = members of that group or
 
 - In-app: bell notifications (invite, reschedule, cancel, waiting-room admission).
 - Email: sent through the existing SMTP integration (Administration → Integrations). If SMTP is off, invites are in-app only — nothing silently fails.
-- Guests: meetings with **Guest access** enabled accept outside participants on the public guest-token endpoint (`POST /meetings/:id/guest-token` with name + access code).
+- Guests: meetings with **Guest access** enabled accept outside participants through a shareable link. The scheduler generates `https://<host>/join/<meetingId>` (shown with a copy/open action in the scheduler toast and the meeting detail dialog); the public guest page is church-branded (org name + logo) and asks for a name, plus the access code when one is set.
+  - Public endpoints: `GET /meetings/:id/guest-info` (branded meeting card), `POST /meetings/:id/guest-token` (join), `GET /meetings/:id/guest-status/:participantId` (waiting-room admission polling).
+  - Waiting-room meetings hold the guest on a live "waiting for the host" screen; the host admits from the meeting detail dialog (or in-room participant panel) and the guest joins automatically.
+  - In-room chat for guests rides the LiveKit data channel only (no persisted history — guests have no session).
 
 ## 4. Architecture
 

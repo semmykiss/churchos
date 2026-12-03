@@ -26,6 +26,12 @@ interface Props {
   identity: string;
   onEnded: () => void;
   onClosed: () => void;
+  /**
+   * External guest mode: no session exists on the guest landing page, so the
+   * roster/chat persistence endpoints are skipped. In-room chat still rides the
+   * LiveKit data channel; history is per-call for guests.
+   */
+  guestMode?: boolean;
 }
 
 interface Tile {
@@ -38,7 +44,7 @@ interface Tile {
   speaking: boolean;
 }
 
-export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, onClosed }: Props) {
+export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, onClosed, guestMode = false }: Props) {
   const roomRef = useRef<Room | null>(null);
   const wasConnectedRef = useRef(false);
   const [connected, setConnected] = useState(false);
@@ -70,6 +76,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
   // Live roster: people can enter the waiting room after the host opened the
   // room, so the one-time detail snapshot must be refreshed.
   useEffect(() => {
+    if (guestMode) return;
     let stopped = false;
     const load = async () => {
       try {
@@ -87,7 +94,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [meeting.id]);
+  }, [meeting.id, guestMode]);
 
   const refresh = useCallback((room: Room, spk: string | null) => {
     const local: Tile = {
@@ -161,6 +168,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
         wasConnectedRef.current = true;
         setConnectError(null);
         setConnected(true);
+        setConnecting(false);
         setMicOn(room.localParticipant.isMicrophoneEnabled);
         setCamOn(room.localParticipant.isCameraEnabled);
         refresh(room, null);
@@ -231,6 +239,20 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
     const text = chatInput.trim();
     if (!text) return;
     setChatInput("");
+    if (guestMode) {
+      const msg: MeetingChatMessageDTO = {
+        id: `guest-${Date.now()}`,
+        senderName: local?.name || "Guest",
+        kind: "chat",
+        body: text,
+        createdAt: new Date().toISOString(),
+        mine: true,
+      };
+      setChat((c) => [...c, msg]);
+      const enc = new TextEncoder();
+      void local?.publishData(enc.encode(JSON.stringify({ type: "chat", msg })), { reliable: true });
+      return;
+    }
     try {
       const msg = await api.post<MeetingChatMessageDTO>(`/meetings/${meeting.id}/chat`, { body: text });
       setChat((c) => (c.some((m) => m.id === msg.id) ? c : [...c, msg]));

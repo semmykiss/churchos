@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { CalendarClock, CalendarPlus, Radio, Users, Clock, Video, Ban, Pencil, Repeat, UserRound, ArrowUpRight, Link2, ShieldCheck } from "lucide-react";
+import { CalendarClock, CalendarPlus, Radio, Users, Clock, Video, Ban, Pencil, Repeat, UserRound, ArrowUpRight, Link2, ShieldCheck, Copy, Check, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import MeetingRoom from "@/components/app/meetings/meeting-room";
@@ -64,6 +64,49 @@ function startLabel(iso: string): string {
   const days = Math.round(hrs / 24);
   return `Starts in ${days} day${days === 1 ? "" : "s"}`;
 }
+
+/** Shareable guest link (external invitees, no ChurchOS account needed). */
+function GuestLinkBox({ path }: { path: string }) {
+  const [absolute, setAbsolute] = useState(path);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setAbsolute(`${window.location.origin}${path}`);
+  }, [path]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(absolute);
+      setCopied(true);
+      toast.success("Guest link copied.");
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error("Could not copy — select the link and copy it manually.");
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-border bg-muted/40 p-3">
+      <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <Link2 className="h-3.5 w-3.5" aria-hidden /> Guest link
+      </p>
+      <div className="flex items-center gap-2">
+        <code className="min-w-0 flex-1 truncate rounded-md border border-border bg-background px-2 py-1.5 text-xs">{absolute}</code>
+        <Button type="button" size="sm" variant="outline" onClick={() => void copy()} aria-label="Copy guest link">
+          {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
+          <span className="ml-1.5 hidden sm:inline">{copied ? "Copied" : "Copy"}</span>
+        </Button>
+        <Button type="button" size="icon" variant="ghost" asChild aria-label="Open guest page">
+          <a href={path} target="_blank" rel="noopener noreferrer">
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+          </a>
+        </Button>
+      </div>
+      <p className="mt-1.5 text-[11px] text-muted-foreground">Anyone with this link can request to join. Access codes still apply.</p>
+    </div>
+  );
+}
+
 
 function MeetingStatusPill({ m }: { m: MeetingRowDTO }) {
   if (m.status === "ongoing") {
@@ -564,7 +607,23 @@ function CreateMeetingDialog({ open, onOpenChange, onCreated }: { open: boolean;
         recurrence,
         participantPersonIds: [...selected],
       });
-      toast.success(`Meeting scheduled — ${res.invited} invited${res.emailed ? `, ${res.emailed} emailed` : ""}.`);
+      if (guestAccess) {
+        const link = `${window.location.origin}/join/${res.id}`;
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(link);
+          copied = true;
+        } catch {
+          /* clipboard unavailable — toast shows the link instead */
+        }
+        toast.success(
+          copied
+            ? `Meeting scheduled — guest link copied to clipboard.`
+            : `Meeting scheduled — share this guest link: ${link}`,
+        );
+      } else {
+        toast.success(`Meeting scheduled — ${res.invited} invited${res.emailed ? `, ${res.emailed} emailed` : ""}.`);
+      }
       onCreated();
       onOpenChange(false);
       setTitle("");
@@ -722,6 +781,13 @@ function MeetingDetailDialog({ meetingId, onClosed, onJoin }: { meetingId: strin
   const d = meetingId ? q.data : null;
   const m = d?.meeting;
 
+  // Live roster: guests can land in the waiting room while the dialog is open.
+  useEffect(() => {
+    if (!meetingId) return;
+    const timer = window.setInterval(() => void q.refetch(), 5000);
+    return () => window.clearInterval(timer);
+  }, [meetingId, q]);
+
   async function act(fn: () => Promise<unknown>, successMsg: string) {
     setBusy(true);
     try {
@@ -765,6 +831,8 @@ function MeetingDetailDialog({ meetingId, onClosed, onJoin }: { meetingId: strin
               </div>
             ) : null}
 
+            {m.guestJoinPath ? <GuestLinkBox path={m.guestJoinPath} /> : null}
+
             <Separator />
 
             <div>
@@ -776,7 +844,21 @@ function MeetingDetailDialog({ meetingId, onClosed, onJoin }: { meetingId: strin
                       {p.role === "host" ? "👑 " : ""}
                       {p.name ?? "Member"} {p.isMe ? "(you)" : ""}
                     </span>
-                    <Badge variant="outline" className="text-[10px]">{p.status}</Badge>
+                    {m.isHost && p.status === "waiting" ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => act(async () => {
+                          await api.post(`/meetings/${m.id}/admit`, { participantId: p.id });
+                          void q.refetch();
+                        }, `${p.name ?? "Participant"} admitted.`)}
+                      >
+                        Admit
+                      </Button>
+                    ) : (
+                      <Badge variant="outline" className="text-[10px]">{p.status}</Badge>
+                    )}
                   </div>
                 ))}
               </div>

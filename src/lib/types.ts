@@ -946,6 +946,8 @@ export interface MeetingRowDTO {
   waitingRoom: boolean;
   recordingEnabled: boolean;
   guestAccess: boolean;
+  /** Public guest join path (null unless guest access is on). */
+  guestJoinPath: string | null;
   recurrence: string | null;
   hostName: string | null;
   isHost: boolean;
