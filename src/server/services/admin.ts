@@ -118,15 +118,32 @@ export async function auditLog(user: SessionUser, q: { page?: number; action?: s
 export async function getSettings(user: SessionUser) {
   const org = await db.organization.findUnique({ where: { id: user.orgId } });
   if (!org) throw notFound("Organization not found.");
+  const primaryCampus = await db.campus.findFirst({
+    where: { orgId: org.id },
+    orderBy: [{ isPrimary: "desc" }, { name: "asc" }],
+  });
+  const settings = j<{ monthlyBudgetCents?: number; quietHours?: unknown; logoUrl?: string | null }>(org.settings, { logoUrl: null });
+  const logoUrl = typeof settings?.logoUrl === "string" ? settings.logoUrl : null;
   return {
     org: {
       name: org.name,
+      legalName: org.registeredLegalName ?? org.name,
+      denomination: org.denomination ?? "",
+      foundedYear: org.foundedOn ? new Date(org.foundedOn).getFullYear() : null,
+      headPastorName: org.headPastorName ?? "",
+      headPastorPhone: org.headPastorPhone ?? "",
+      headPastorEmail: org.headPastorEmail ?? "",
       timezone: org.timezone,
       currency: org.currency,
       plan: org.plan,
       fiscalYearStartMonth: org.fiscalYearStartMonth,
+      primaryCampusName: primaryCampus?.name ?? null,
     },
-    settings: j<{ monthlyBudgetCents?: number; quietHours?: unknown }>(org.settings, {}),
+    settings: {
+      monthlyBudgetCents: settings?.monthlyBudgetCents ?? null,
+      quietHours: settings?.quietHours ?? null,
+      logoUrl,
+    },
   };
 }
 
@@ -142,6 +159,25 @@ export async function updateSettings(user: SessionUser, body: any, meta: { ip?: 
   }
   if (body?.fiscalYearStartMonth !== undefined) orgData.fiscalYearStartMonth = Math.round(Number(body.fiscalYearStartMonth)) || 1;
 
+  // Church profile edits (admin/owner only — writes remain gated above).
+  const legalName = typeof body?.legalName === "string" ? body.legalName.trim() : "";
+  const denomination = typeof body?.denomination === "string" ? body.denomination.trim() : "";
+  const headPastorName = typeof body?.headPastorName === "string" ? body.headPastorName.trim() : "";
+  const headPastorPhone = typeof body?.headPastorPhone === "string" ? body.headPastorPhone.trim() : "";
+  const headPastorEmail = typeof body?.headPastorEmail === "string" ? body.headPastorEmail.trim() : "";
+  const foundedYearRaw = body?.foundedYear === undefined || body?.foundedYear === null ? null : Number(body.foundedYear);
+  const foundedYear = Number.isFinite(foundedYearRaw) ? foundedYearRaw : null;
+
+  const hasOrgProfile = [legalName, denomination, foundedYear, headPastorName, headPastorPhone, headPastorEmail].some((v) => v !== null && v !== undefined);
+  if (hasOrgProfile) {
+    orgData.registeredLegalName = legalName || null;
+    orgData.denomination = denomination || null;
+    orgData.foundedOn = foundedYear ? new Date(Date.UTC(foundedYear, 0, 1)) : null;
+    orgData.headPastorName = headPastorName || null;
+    orgData.headPastorPhone = headPastorPhone || null;
+    orgData.headPastorEmail = headPastorEmail || null;
+  }
+
   let mergedSettings = beforeSettings;
   if (body?.settings && typeof body.settings === "object") {
     mergedSettings = { ...beforeSettings, ...body.settings };
@@ -152,11 +188,11 @@ export async function updateSettings(user: SessionUser, body: any, meta: { ip?: 
   const updated = await db.organization.update({ where: { id: org.id }, data: orgData });
   await audit({
     orgId: user.orgId, actor: user, action: "settings.update", entityType: "organization", entityId: org.id,
-    before: { name: org.name, timezone: org.timezone, settings: beforeSettings },
-    after: { name: updated.name, timezone: updated.timezone, settings: j(updated.settings, {}) },
+    before: { name: org.name, legalName: org.registeredLegalName, denomination: org.denomination, settings: beforeSettings },
+    after: { name: updated.name, legalName: updated.registeredLegalName, denomination: updated.denomination, settings: j(updated.settings, {}) },
     ip: meta.ip, userAgent: meta.userAgent,
   });
-  return { ok: true };
+  return { ok: true, org: { name: updated.name, legalName: updated.registeredLegalName, denomination: updated.denomination } };
 }
 
 // ── CSV imports ──────────────────────────────────────────────────────────────

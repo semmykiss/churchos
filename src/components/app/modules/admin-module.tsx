@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
   Video,
-  BarChart3, Bot, BookOpen, CalendarDays, Check, ChevronDown, ChevronRight, Eye, GitBranch, HandCoins,
+  BarChart3, Bot, BookOpen, Building2, CalendarDays, Check, ChevronDown, ChevronRight, Eye, GitBranch, HandCoins,
   HandHeart, HeartHandshake, Landmark, LayoutDashboard, Lock, Mail, Megaphone, MessageCircle,
   MessageSquare, Plus, Pencil, Copy, ScanLine, Send, Settings, Sparkles, Trash2, RotateCcw, Save,
   ShieldCheck, Upload, UserPlus, Users as UsersIcon, UsersRound, UserRound, Workflow,
@@ -97,8 +97,32 @@ interface AuditItem {
 }
 interface AuditPage { total: number; page?: number; pageSize?: number; items: AuditItem[]; }
 interface SettingsDTO {
-  org: { name: string; timezone: string; currency: string; plan: string; fiscalYearStartMonth: number };
-  settings: { monthlyBudgetCents?: number | null; quietHours?: unknown; pastorCanViewIndividualGiving?: boolean; featureCareRadar?: boolean; featureBoardReports?: boolean; featureSermonStudio?: boolean; featureServingAi?: boolean; aiAssistantEnabled?: boolean; aiAssistantName?: string };
+  org: {
+    name: string;
+    legalName: string;
+    denomination: string;
+    foundedYear: number | null;
+    headPastorName: string;
+    headPastorPhone: string;
+    headPastorEmail: string;
+    timezone: string;
+    currency: string;
+    plan: string;
+    fiscalYearStartMonth: number;
+    primaryCampusName: string | null;
+  };
+  settings: {
+    monthlyBudgetCents?: number | null;
+    quietHours?: unknown;
+    logoUrl?: string | null;
+    pastorCanViewIndividualGiving?: boolean;
+    featureCareRadar?: boolean;
+    featureBoardReports?: boolean;
+    featureSermonStudio?: boolean;
+    featureServingAi?: boolean;
+    aiAssistantEnabled?: boolean;
+    aiAssistantName?: string;
+  };
 }
 interface ImportJob {
   id: string; fileName: string; status: string;
@@ -1719,6 +1743,62 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
   const quietHours = settings?.quietHours == null ? "Not configured"
     : typeof settings.quietHours === "string" ? settings.quietHours : JSON.stringify(settings.quietHours);
 
+  // ── church profile draft (owner-only writes via PUT /admin/settings) ──
+  const [orgDraft, setOrgDraft] = useState({
+    name: "",
+    legalName: "",
+    denomination: "",
+    foundedYear: "",
+    headPastorName: "",
+    headPastorPhone: "",
+    headPastorEmail: "",
+  });
+  const [logoDraft, setLogoDraft] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    const o = q.data?.org;
+    if (o) {
+      setOrgDraft({
+        name: o.name ?? "",
+        legalName: o.legalName ?? "",
+        denomination: o.denomination ?? "",
+        foundedYear: o.foundedYear != null ? String(o.foundedYear) : "",
+        headPastorName: o.headPastorName ?? "",
+        headPastorPhone: o.headPastorPhone ?? "",
+        headPastorEmail: o.headPastorEmail ?? "",
+      });
+    }
+  }, [q.data]);
+
+  useEffect(() => {
+    setLogoDraft(q.data?.settings?.logoUrl ?? "");
+  }, [q.data]);
+
+  const saveProfileMut = useMutation({
+    mutationFn: () => api.put("/admin/settings", {
+      name: orgDraft.name,
+      legalName: orgDraft.legalName || null,
+      denomination: orgDraft.denomination || null,
+      foundedYear: orgDraft.foundedYear ? Number(orgDraft.foundedYear) : null,
+      headPastorName: orgDraft.headPastorName || null,
+      headPastorPhone: orgDraft.headPastorPhone || null,
+      headPastorEmail: orgDraft.headPastorEmail || null,
+      settings: { logoUrl: logoDraft.trim() || null },
+    }),
+    onSuccess: () => {
+      toast.success("Church profile saved.");
+      setSavingProfile(false);
+      queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+      queryClient.invalidateQueries({ queryKey: ["admin"] });
+      refreshSession();
+    },
+    onError: (err) => {
+      toast.error(errMsg(err));
+      setSavingProfile(false);
+    },
+  });
+
   return (
     <div className="space-y-4">
       {q.isLoading ? <LoadingBlock /> : q.error ? <ErrorBlock error={q.error} /> : (
@@ -1733,6 +1813,79 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
             <Card><CardHeader className="pb-1"><CardTitle className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Fiscal year starts</CardTitle></CardHeader>
               <CardContent className="text-lg font-semibold">Month {org?.fiscalYearStartMonth ?? 1}</CardContent></Card>
           </div>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base"><Building2 className="h-4 w-4 text-primary" aria-hidden /> Church profile</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Display the church profile used across tenant-facing surfaces (branding, public cards, tenant lookups). Only the Owner can change these — audited.
+              </p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="church-profile-name">Church / organization name</Label>
+                  <Input id="church-profile-name" value={orgDraft.name} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, name: e.target.value })} maxLength={120} placeholder="Grace Chapel" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="church-profile-legal">Legal / registered name</Label>
+                  <Input id="church-profile-legal" value={orgDraft.legalName} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, legalName: e.target.value })} maxLength={200} placeholder="Grace Chapel Ministries" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="church-profile-denomination">Denomination</Label>
+                  <Input id="church-profile-denomination" value={orgDraft.denomination} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, denomination: e.target.value })} maxLength={80} placeholder="Non-denominational" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="church-profile-founded">Founded year</Label>
+                  <Input id="church-profile-founded" type="number" min={0} max={9999} value={orgDraft.foundedYear} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, foundedYear: e.target.value })} placeholder="1985" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="church-profile-pastor-name">Head pastor</Label>
+                  <Input id="church-profile-pastor-name" value={orgDraft.headPastorName} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, headPastorName: e.target.value })} maxLength={120} placeholder="Pastor Ade" />
+                </div>
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="church-profile-pastor-phone">Head pastor phone</Label>
+                    <Input id="church-profile-pastor-phone" value={orgDraft.headPastorPhone} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, headPastorPhone: e.target.value })} maxLength={40} placeholder="+234…" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="church-profile-pastor-email">Head pastor email</Label>
+                    <Input id="church-profile-pastor-email" type="email" value={orgDraft.headPastorEmail} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, headPastorEmail: e.target.value })} maxLength={160} placeholder="pastor@…" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="church-profile-campus">Primary campus</Label>
+                    <Input id="church-profile-campus" value={org?.primaryCampusName ?? ""} disabled />
+                    <p className="text-xs text-muted-foreground">Campus list management lives with the org/campus record.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 border-t pt-4">
+                <Label htmlFor="church-profile-logo">Church logo URL</Label>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+                  <Input
+                    id="church-profile-logo" value={logoDraft} disabled={!isOwner} onChange={(e) => setLogoDraft(e.target.value)}
+                    placeholder="https://…/church-logo.png" className="sm:max-w-sm" maxLength={2048}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={!isOwner || savingProfile || logoDraft.trim() === (q.data?.settings?.logoUrl ?? "")}
+                    onClick={() => saveProfileMut.mutate()}
+                  >
+                    <Save /> {savingProfile ? "Saving…" : "Save profile"}
+                  </Button>
+                </div>
+                {logoDraft.trim() ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={logoDraft.trim()} alt="Church logo preview" className="h-16 w-16 rounded-lg border object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
+                ) : null}
+                <p className="text-xs text-muted-foreground">
+                  Resolved for tenant-branded surfaces (subdomain login chip, tenant lookups). Leave blank for no logo.
+                </p>
+              </div>
+            </CardContent>
+          </Card>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
