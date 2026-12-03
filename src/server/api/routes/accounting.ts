@@ -1,5 +1,6 @@
 import { route } from "@/server/api/router";
 import * as accounting from "@/server/services/accounting";
+import * as bankFeed from "@/server/services/bank-feed";
 import * as vouchers from "@/server/services/payment-vouchers";
 import * as remittances from "@/server/services/remittances";
 import * as receipts from "@/server/services/church-receipts";
@@ -189,9 +190,18 @@ export function registerAccountingRoutes() {
   });
 
   // ── bank reconciliation upgrades ─────────────────────────────────────────────
+  // Bank feeds + confidence-scored reconciliation.
+  route({
+    method: "POST", pattern: "bank-accounts/:id/feed", permission: "accounting.manage",
+    handler: async (ctx) => bankFeed.syncBankFeed(ctx.user!, ctx.params.id, meta(ctx)),
+  });
+  route({
+    method: "GET", pattern: "bank-accounts/:id/match-suggestions", permission: "accounting.view",
+    handler: async (ctx) => bankFeed.previewMatches(ctx.user!, ctx.params.id),
+  });
   route({
     method: "POST", pattern: "bank-accounts/:id/automatch", permission: "accounting.manage",
-    handler: async (ctx) => accounting.autoMatchBankTransactions(ctx.user!, ctx.params.id, meta(ctx)),
+    handler: async (ctx) => bankFeed.smartAutoMatch(ctx.user!, ctx.params.id, meta(ctx)),
   });
   route({
     method: "POST", pattern: "bank-transactions/:id/quickbook", permission: "accounting.manage",

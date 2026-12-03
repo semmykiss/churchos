@@ -14,7 +14,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   BookOpenCheck, Briefcase, Building2, CheckCircle2, FileSpreadsheet, HeartHandshake,
-  Landmark, Megaphone, Plus, Scale, Send, Target, Upload, Wallet,
+  Landmark, Megaphone, Plus, RefreshCw, Scale, Send, Sparkles, Target, Upload, Wallet,
 } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -661,6 +661,15 @@ function ReconciliationTab({ canManage }: { canManage: boolean }) {
   const [bankId, setBankId] = useState("");
   const [selectedTxn, setSelectedTxn] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [suggestions, setSuggestions] = useState<{
+    unreconciled: number;
+    high: number;
+    suggestions: {
+      transactionId: string; entryId: string; amountCents: number;
+      description: string | null; memo: string | null; entryDate: string;
+      confidence: number; tier: "high" | "medium"; reasons: string[];
+    }[];
+  } | null>(null);
   const activeId = bankId || banks[0]?.id || "";
   const detailQ = useApiQuery<{
     bankAccount: { name: string };
@@ -690,6 +699,31 @@ function ReconciliationTab({ canManage }: { canManage: boolean }) {
       toast.success(`Auto-matched ${r.matched} of ${r.considered} unreconciled bank lines.`);
       void qc.invalidateQueries({ queryKey: ["bank-txn"] });
       void qc.invalidateQueries({ queryKey: ["accounts"] });
+    } catch (err) { toast.error(errMsg(err)); }
+  }
+
+  async function syncFeed() {
+    if (!activeId) return;
+    try {
+      const r = await api.post<{ imported: number; mode: string }>(`/bank-accounts/${activeId}/feed`, {});
+      toast.success(`Feed synced (${r.mode}) — ${r.imported} new line(s).`);
+      void qc.invalidateQueries({ queryKey: ["bank-txn"] });
+    } catch (err) { toast.error(errMsg(err)); }
+  }
+
+  async function reviewSuggestions() {
+    if (!activeId) return;
+    try {
+      setSuggestions(await api.get(`/bank-accounts/${activeId}/match-suggestions`));
+    } catch (err) { toast.error(errMsg(err)); }
+  }
+
+  async function acceptSuggestion(transactionId: string, entryId: string) {
+    try {
+      await api.post(`/bank-transactions/${transactionId}/match`, { journalEntryId: entryId });
+      toast.success("Matched and reconciled.");
+      setSuggestions((s) => s ? { ...s, suggestions: s.suggestions.filter((x) => x.transactionId !== transactionId) } : s);
+      void qc.invalidateQueries({ queryKey: ["bank-txn"] });
     } catch (err) { toast.error(errMsg(err)); }
   }
 
@@ -729,8 +763,14 @@ function ReconciliationTab({ canManage }: { canManage: boolean }) {
         {canManage ? (
           <div className="flex gap-2">
             <NewBankAccountDialog cashAccounts={cashAccounts} onDone={() => { void qc.invalidateQueries({ queryKey: ["bank-accounts"] }); }} />
+            <Button size="sm" variant="outline" className="gap-1.5" onClick={() => void syncFeed()} disabled={!activeId}>
+              <RefreshCw className="h-4 w-4" /> Sync feed
+            </Button>
             <Button size="sm" variant="outline" className="gap-1.5" onClick={() => void autoMatch()} disabled={!activeId}>
               <CheckCircle2 className="h-4 w-4" /> Auto-Match
+            </Button>
+            <Button size="sm" variant="outline" className="gap-1.5" onClick={() => void reviewSuggestions()} disabled={!activeId}>
+              <Sparkles className="h-4 w-4" /> Review matches
             </Button>
             <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setImportOpen(true)}>
               <Upload className="h-4 w-4" /> Import statement (CSV / OFX)
@@ -738,6 +778,40 @@ function ReconciliationTab({ canManage }: { canManage: boolean }) {
           </div>
         ) : null}
       </div>
+
+      {suggestions ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex flex-wrap items-center gap-2 text-base">
+              Suggested matches
+              <Badge variant="outline" className="border-transparent bg-success-bg text-[10px] text-success">{suggestions.high} high confidence</Badge>
+              <span className="text-xs font-normal text-muted-foreground">of {suggestions.unreconciled} unreconciled lines</span>
+              <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setSuggestions(null)}>Close</Button>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {suggestions.suggestions.length === 0 ? (
+              <p className="py-4 text-center text-sm text-muted-foreground">No confident matches yet. Import a feed or match a line manually.</p>
+            ) : (
+              <ul className="divide-y">
+                {suggestions.suggestions.map((s, i) => (
+                  <li key={`${s.transactionId}-${s.entryId}-${i}`} className="flex flex-wrap items-center gap-2 py-2.5 text-sm">
+                    <span className="w-24 shrink-0 tabular-nums font-medium">{fmtMoney(s.amountCents)}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-ink">{s.description ?? "Bank line"}</span>
+                      <span className="block truncate text-xs text-muted-foreground">{s.memo ?? "Book entry"} · {fmtDate(s.entryDate)} · {s.reasons.join(", ")}</span>
+                    </span>
+                    <Badge variant="outline" className={`border-transparent text-[10px] ${s.tier === "high" ? "bg-success-bg text-success" : "bg-warning-bg text-warning"}`}>
+                      {Math.round(s.confidence * 100)}% {s.tier}
+                    </Badge>
+                    <Button size="sm" variant="outline" onClick={() => void acceptSuggestion(s.transactionId, s.entryId)}>Accept</Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
 
       {s ? (
         <div className="grid gap-4 sm:grid-cols-3">
