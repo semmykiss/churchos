@@ -273,24 +273,23 @@ export function ImportWizard({ open, onClose }: { open: boolean; onClose: () => 
           {step === "upload" ? (
             <div className="space-y-4">
               <div className="rounded-xl border bg-surface-sunken/60 p-3">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-2">
+                  <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
                   <div className="min-w-0">
-                    <p className="flex items-center gap-2 text-sm font-semibold">
-                      <Sparkles className="h-4 w-4 text-primary" aria-hidden /> Perfect-import template
-                    </p>
+                    <p className="text-sm font-semibold">Perfect-import template</p>
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       Auto-generated with all 18 supported columns, required fields first, and the exact formats the
                       importer accepts. Fill it in and drop it below.
                     </p>
                   </div>
-                  <div className="flex shrink-0 flex-wrap gap-2">
-                    <Button type="button" size="sm" onClick={() => downloadTemplate(false)}>
-                      <FileDown className="h-3.5 w-3.5" /> Download CSV template
-                    </Button>
-                    <Button type="button" size="sm" variant="outline" onClick={() => downloadTemplate(true)}>
-                      <FileSpreadsheet className="h-3.5 w-3.5" /> Example with 2 rows
-                    </Button>
-                  </div>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button type="button" size="sm" onClick={() => downloadTemplate(false)}>
+                    <FileDown className="h-3.5 w-3.5" /> Download CSV template
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => downloadTemplate(true)}>
+                    <FileSpreadsheet className="h-3.5 w-3.5" /> Example with 2 rows
+                  </Button>
                 </div>
                 <details className="mt-2 text-xs text-muted-foreground">
                   <summary className="cursor-pointer select-none font-medium text-ink">What the template expects</summary>
