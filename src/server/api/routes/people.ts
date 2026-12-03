@@ -183,6 +183,22 @@ export function registerPeopleRoutes() {
   // Stage (upload) / re-map + decisions / dry-run preview / chunked commit
   // with progress / 7-day rollback / error report / mapping templates.
   route({
+    method: "GET", pattern: "people/import/template.csv", permission: "people.import",
+    handler: async (ctx) => {
+      const examples = ctx.query.get("examples") === "1";
+      // BOM + CRLF so Excel on Windows opens Nigerian names and columns cleanly.
+      const csv = "\uFEFF" + peopleImport.peopleImportTemplate({ examples });
+      return new Response(csv, {
+        headers: {
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": `attachment; filename="churchos-people-import-${examples ? "example" : "template"}.csv"`,
+          "cache-control": "no-store",
+        },
+      });
+    },
+  });
+
+  route({
     method: "POST", pattern: "people/import", permission: "people.import",
     handler: async (ctx) => peopleImport.stageImport(ctx.user!, {
       fileName: String(ctx.body?.fileName ?? "upload.csv"),

@@ -758,6 +758,45 @@ export async function importErrorReport(user: SessionUser, jobId: string) {
 
 // ── mapping templates ────────────────────────────────────────────────────────
 
+/**
+ * Canonical column order for the downloadable import template. Deliberately
+ * mirrors IMPORT_FIELDS (same keys, same labels the auto-mapper recognises) so
+ * a file filled from this template imports with zero column mapping.
+ */
+const TEMPLATE_FIELD_ORDER: ImportFieldKey[] = [
+  "firstName", "lastName", "preferredName", "title", "email", "phone", "whatsapp",
+  "gender", "birthdate", "maritalStatus", "weddingAnniversary", "occupation",
+  "addressLine1", "city", "state", "lga", "lifecycleStage", "notes",
+];
+
+function csvCell(value: string): string {
+  return `"${String(value ?? "").replace(/"/g, '""')}"`;
+}
+
+/**
+ * Auto-generated "perfect import" CSV. Header-only by default; with
+ * `examples: true` it adds two clearly-populated demo rows that exercise every
+ * accepted format (day-first dates, local + international phones, state/LGA
+ * pairs, lifecycle stages) — useful as a reference file, never to import as-is.
+ */
+export function peopleImportTemplate(opts?: { examples?: boolean }): string {
+  const header = TEMPLATE_FIELD_ORDER.map((k) => IMPORT_FIELDS[k].label);
+  const rows: string[][] = [header];
+  if (opts?.examples) {
+    rows.push([
+      "Ada", "Eze", "Ada", "Mrs", "ada.eze@example.com", "0803 123 4567", "0803 123 4567",
+      "Female", "12/03/1990", "Married", "14/02/2015", "Teacher", "12 Allen Avenue", "Ikeja",
+      "Lagos", "Ikeja", "Member", "Choir member since 2019",
+    ]);
+    rows.push([
+      "Chuka", "Okonkwo", "", "Mr", "chuka.okonkwo@example.com", "+234 706 555 0192", "",
+      "Male", "1988-11-05", "Single", "", "Engineer", "27 Admiralty Way", "Lekki",
+      "Lagos", "Eti-Osa", "Guest", "Invited by a friend",
+    ]);
+  }
+  return rows.map((r) => r.map(csvCell).join(",")).join("\r\n");
+}
+
 export async function listMappingTemplates(user: SessionUser) {
   return db.importMappingTemplate.findMany({
     where: { orgId: user.orgId },

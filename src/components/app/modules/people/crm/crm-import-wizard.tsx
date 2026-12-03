@@ -26,8 +26,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import {
-  AlertTriangle, CheckCircle2, Download, FileSpreadsheet, FileUp, History, Loader2,
-  RotateCcw, Save, SkipForward, Users, X,
+  AlertTriangle, CheckCircle2, Download, FileDown, FileSpreadsheet, FileUp, History, Loader2,
+  RotateCcw, Save, SkipForward, Sparkles, Users, X,
 } from "lucide-react";
 import type {
   ImportFieldIssueDTO, ImportJobDTO, ImportJobStats, ImportMappingTemplateDTO, ImportPreviewRow,
@@ -216,6 +216,16 @@ export function ImportWizard({ open, onClose }: { open: boolean; onClose: () => 
     if (jobId) window.open(`/api/v1/people/import/${jobId}/errors.csv`, "_blank");
   }, [jobId]);
 
+  const downloadTemplate = useCallback((examples: boolean) => {
+    const a = document.createElement("a");
+    a.href = `/api/v1/people/import/template.csv${examples ? "?examples=1" : ""}`;
+    a.download = examples ? "churchos-people-import-example.csv" : "churchos-people-import-template.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast.success(examples ? "Example CSV downloaded." : "Import template downloaded.");
+  }, []);
+
   const mappedCount = useMemo(() => new Set(Object.values(mapping).filter(Boolean)).size, [mapping]);
   const reviewCounts = useMemo(() => {
     const p = preview ?? [];
@@ -262,11 +272,43 @@ export function ImportWizard({ open, onClose }: { open: boolean; onClose: () => 
         <div className="max-h-[65vh] overflow-y-auto px-6 py-4">
           {step === "upload" ? (
             <div className="space-y-4">
+              <div className="rounded-xl border bg-surface-sunken/60 p-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-2 text-sm font-semibold">
+                      <Sparkles className="h-4 w-4 text-primary" aria-hidden /> Perfect-import template
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Auto-generated with all 18 supported columns, required fields first, and the exact formats the
+                      importer accepts. Fill it in and drop it below.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <Button type="button" size="sm" onClick={() => downloadTemplate(false)}>
+                      <FileDown className="h-3.5 w-3.5" /> Download CSV template
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" onClick={() => downloadTemplate(true)}>
+                      <FileSpreadsheet className="h-3.5 w-3.5" /> Example with 2 rows
+                    </Button>
+                  </div>
+                </div>
+                <details className="mt-2 text-xs text-muted-foreground">
+                  <summary className="cursor-pointer select-none font-medium text-ink">What the template expects</summary>
+                  <ul className="mt-2 grid list-disc gap-1 pl-4 sm:grid-cols-2">
+                    <li>Phone: <code>0803…</code> or <code>+234803…</code> — normalized automatically</li>
+                    <li>Dates: <code>dd/mm/yyyy</code> or <code>yyyy-mm-dd</code></li>
+                    <li>Gender: Male / Female · Stage: Guest, Attender, Member, Leader…</li>
+                    <li>State + LGA: a Nigerian state and one of its local governments</li>
+                    <li className="sm:col-span-2">Under-18s can&apos;t be imported — add them with a guardian in the app</li>
+                  </ul>
+                </details>
+              </div>
+
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
                 disabled={busy}
-                className="grid w-full place-items-center gap-2 rounded-xl border-2 border-dashed p-10 text-center transition-colors hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
+                className="grid w-full place-items-center gap-2 rounded-xl border-2 border-dashed p-8 text-center transition-colors hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
               >
                 {busy ? <Loader2 className="h-8 w-8 animate-spin text-primary" aria-hidden /> : <FileUp className="h-8 w-8 text-primary" aria-hidden />}
                 <span className="text-sm font-medium">{busy ? "Reading file…" : "Choose a CSV or Excel file"}</span>
