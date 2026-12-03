@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { badRequest, notFound, unauthorized } from "@/server/http";
-import type { SessionUser } from "@/server/permissions";
+import { can, type SessionUser } from "@/server/permissions";
 
 /**
  * Calendar subscription service (backend only) — RFC 5545 iCalendar export of
@@ -248,4 +248,120 @@ export async function buildEventIcs(user: SessionUser, eventId: string): Promise
     { ...ev, description: ev.registrationNote ?? null },
   ]);
   return { ics, filename: "event.ics" };
+}
+
+export interface CalendarItem {
+  id: string;
+  kind: "event" | "meeting" | "serving";
+  title: string;
+  start: string;
+  end: string;
+  subtitle: string | null;
+  module: "events" | "meetings" | "volunteers";
+  /** Assigned to / hosted by / invited as this viewer. */
+  mine: boolean;
+  status: string | null;
+}
+
+export async function calendarRange(user: SessionUser, from: Date, to: Date): Promise<CalendarItem[]> {
+  const orgId = user.orgId;
+  const items: CalendarItem[] = [];
+
+  if (can(user, "events.view")) {
+    const events = await db.event.findMany({
+      where: { orgId, startsAt: { gte: from, lt: to }, status: { not: "cancelled" } },
+      select: { id: true, name: true, startsAt: true, endsAt: true, kind: true, roomText: true, status: true },
+      orderBy: { startsAt: "asc" },
+      take: 500,
+    });
+    for (const e of events) {
+      items.push({
+        id: e.id,
+        kind: "event",
+        title: e.name,
+        start: e.startsAt.toISOString(),
+        end: e.endsAt.toISOString(),
+        subtitle: [e.kind.replaceAll("_", " "), e.roomText].filter(Boolean).join(" · "),
+        module: "events",
+        mine: false,
+        status: e.status,
+      });
+    }
+  }
+
+  if (can(user, "meetings.view")) {
+    const meetings = await db.meeting.findMany({
+      where: {
+        orgId,
+        scheduledAt: { gte: from, lt: to },
+        status: { in: ["scheduled", "ongoing", "completed"] },
+        OR: [
+          { accessType: "church_wide" },
+          { createdByMembershipId: user.membershipId },
+          { participants: { some: { userId: user.userId } } },
+        ],
+      },
+      include: { participants: { select: { userId: true, status: true } } },
+      orderBy: { scheduledAt: "asc" },
+      take: 300,
+    });
+    const myGroupIds = user.personId
+      ? (await db.groupMember.findMany({
+          where: { personId: user.personId, status: "active" },
+          select: { groupId: true },
+        })).map((g) => g.groupId)
+      : [];
+    for (const m of meetings) {
+      const host = m.createdByMembershipId === user.membershipId;
+      const invited = m.participants.some((p) => p.userId === user.userId);
+      if (m.accessType !== "church_wide" && !host && !invited && !(m.groupId && myGroupIds.includes(m.groupId))) continue;
+      const start = m.scheduledAt.getTime();
+      items.push({
+        id: m.id,
+        kind: "meeting",
+        title: m.title,
+        start: m.scheduledAt.toISOString(),
+        end: new Date(start + m.durationMins * 60_000).toISOString(),
+        subtitle: host ? "You're the host" : invited ? "You're invited" : "Church meeting",
+        module: "meetings",
+        mine: host || invited,
+        status: m.status,
+      });
+    }
+  }
+
+  // Staff coordinators see the whole rota; everyone else sees only their own
+  // assignments (including members with serving.view.own but no schedule.view).
+  if (can(user, "schedule.view") || can(user, "serving.view.own") || user.personId) {
+    const assignments = await db.assignment.findMany({
+      where: {
+        orgId,
+        startsAt: { gte: from, lt: to },
+        status: { notIn: ["declined"] },
+        ...(!can(user, "schedule.view") ? { personId: user.personId ?? "" } : {}),
+      },
+      include: {
+        role: { select: { name: true } },
+        event: { select: { name: true } },
+        person: { select: { firstName: true, lastName: true } },
+      },
+      orderBy: { startsAt: "asc" },
+      take: 300,
+    });
+    for (const a of assignments) {
+      items.push({
+        id: a.id,
+        kind: "serving",
+        title: `${a.role.name} · ${a.event.name}`,
+        start: a.startsAt.toISOString(),
+        end: (a.endsAt ?? a.startsAt).toISOString(),
+        subtitle: `${a.person.firstName} ${a.person.lastName} · ${a.status}`,
+        module: "volunteers",
+        mine: a.personId === user.personId,
+        status: a.status,
+      });
+    }
+  }
+
+  return items.sort((a, b) => a.start.localeCompare(b.start)).slice(0, 1000);
 }

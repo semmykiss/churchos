@@ -12,12 +12,13 @@ import { canDo, type SessionUser } from "@/lib/types";
 import type { ModuleProps } from "@/components/app/shared";
 import {
   Video,
-  LayoutDashboard, Users, UsersRound, CalendarDays, HandCoins, Landmark,
+  LayoutDashboard, CalendarRange, Users, UsersRound, CalendarDays, HandCoins, Landmark,
   Megaphone, HeartHandshake, Workflow, BarChart3, Settings, UserRound, MessageCircle,
   GitBranch, BookOpen, Package, FolderOpen, Cake, ScanLine, HandHeart, type LucideIcon,
 } from "lucide-react";
 
 import DashboardModule from "@/components/app/modules/dashboard-module";
+import CalendarModule from "@/components/app/modules/calendar-module";
 import PeopleModule from "@/components/app/modules/people-module";
 import GroupsModule from "@/components/app/modules/groups-module";
 import CelebrationModule from "@/components/app/modules/celebration/celebration-module";
@@ -53,6 +54,8 @@ export interface ModuleDef {
 
 export const MODULES: ModuleDef[] = [
   { key: "dashboard", label: "This Week", icon: LayoutDashboard, permission: "reports.view", component: DashboardModule, group: "overview" },
+  // Unified calendar — read-only agenda across events, meetings and serving.
+  { key: "calendar", label: "Calendar", icon: CalendarRange, permission: ["events.view", "meetings.view", "schedule.view", "serving.view.own"], component: CalendarModule, group: "overview" },
   { key: "people", label: "People", icon: Users, permission: "people.view", component: PeopleModule, group: "ministry" },
   { key: "groups", label: "Departments", icon: UsersRound, permission: "groups.view", component: GroupsModule, group: "ministry" },
   // Check-in — secure child check-out, allergy notes, kiosk with offline queue.

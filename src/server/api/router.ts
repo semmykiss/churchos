@@ -256,7 +256,7 @@ function registerModules(): Promise<void> {
       // captured by events.ts's parameterized "events/:id" patterns.
       const { registerEventRegistrationRoutes } = await import("@/server/api/routes/event-registration");
       const { registerEventRoutes } = await import("@/server/api/routes/events");
-      const { registerCalendarRoutes } = await import("@/server/api/routes/calendar");
+      const { registerCalendarRoutes, registerUnifiedCalendarRoutes } = await import("@/server/api/routes/calendar");
       const { registerAssetRoutes } = await import("@/server/api/routes/assets");
       const { registerGivingRoutes } = await import("@/server/api/routes/giving");
       const { registerAccountingRoutes } = await import("@/server/api/routes/accounting");
@@ -316,6 +316,7 @@ function registerModules(): Promise<void> {
       registerPublicGivingRoutes();
       registerPublicEventRoutes();
       registerCampaignRoutes();
+      registerUnifiedCalendarRoutes();
       registerPipelineRoutes();
       registerAiBeyondRoutes();
       registerPublicFormRoutes();

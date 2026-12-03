@@ -144,7 +144,7 @@ export type AccessLevel = 0 | 1 | 2 | 3 | 4;
 
 /** Every matrix-gated module, in display order. "ai" = Shepherd AI assistant. */
 export const MODULE_KEYS = [
-  "dashboard", "people", "groups", "checkin", "events", "assets", "volunteers", "care",
+  "dashboard", "calendar", "people", "groups", "checkin", "events", "assets", "volunteers", "care",
   "pipeline", "sermons", "giving", "accounting", "comms", "whatsapp", "reports", "celebration",
   "workflows", "admin", "documents", "portal", "ai", "meetings",
 ] as const;
@@ -160,6 +160,7 @@ export interface MatrixModuleDef {
 
 export const MODULE_CATALOGUE: MatrixModuleDef[] = [
   { key: "dashboard", label: "This Week (dashboard)", group: "overview" },
+  { key: "calendar", label: "Unified calendar", group: "overview", hint: "Read-only view: access follows Events, Meetings and Volunteers. The highest of those levels applies when this row is unset." },
   { key: "people", label: "People & households", group: "ministry" },
   { key: "groups", label: "Departments", group: "ministry" },
   { key: "checkin", label: "Check-in", group: "ministry" },
@@ -190,6 +191,10 @@ export const MODULE_CATALOGUE: MatrixModuleDef[] = [
  */
 export const MODULE_CAPABILITIES: Record<ModuleKey, { view: string[]; edit: string[]; create: string[]; delete: string[] }> = {
   dashboard:  { view: ["reports.view"], edit: [], create: [], delete: [] },
+  // Read-only aggregator — deliberately grants no flat permissions. Its level
+  // is inherited from Events / Meetings / Volunteers (see moduleAccessForRoles)
+  // so switching Calendar on can never widen what someone may write.
+  calendar:   { view: [], edit: [], create: [], delete: [] },
   people:     { view: ["people.view"], edit: ["people.edit", "people.tags.manage", "people.groups.manage", "people.bulk", "people.notes.view", "people.notes.create"], create: ["people.create", "people.views.manage", "people.import", "people.export"], delete: ["people.archive", "people.merge", "people.customfields.manage", "people.forms.manage"] },
   groups:     { view: ["groups.view"], edit: ["groups.attendance"], create: ["groups.manage"], delete: [] },
   checkin:    { view: ["checkin.view"], edit: ["checkin.manage"], create: ["checkin.kiosk"], delete: [] },
@@ -267,6 +272,7 @@ export function deriveMatrixFromPermissions(perms: string[]): AccessMatrix {
   const full = held.has("*");
   const out: AccessMatrix = {};
   for (const key of MODULE_KEYS) {
+    if (key === "calendar") continue; // derived from source modules, never from flat permissions
     const cap = MODULE_CAPABILITIES[key];
     let level = 0;
     const tiers: string[][] = [cap.delete, cap.create, cap.edit, cap.view];
@@ -296,7 +302,19 @@ export function moduleAccessForRoles(
     if (stored) return stored;
     return deriveMatrixFromPermissions((r.permissions ?? []).map((p) => p.permission));
   });
-  return mergeMatrices(matrices);
+  const merged = mergeMatrices(matrices);
+  // Backfill: existing roles stored their matrices before "calendar" existed.
+  // With no explicit row, inherit the highest source-module level so nobody
+  // loses the new view after a deploy.
+  if (merged.calendar == null) {
+    merged.calendar = Math.max(
+      merged.events ?? 0,
+      merged.meetings ?? 0,
+      merged.volunteers ?? 0,
+      merged.dashboard ?? 0,
+    ) as AccessLevel;
+  }
+  return merged;
 }
 
 /** Validate an incoming matrix payload — unknown modules or levels rejected. */

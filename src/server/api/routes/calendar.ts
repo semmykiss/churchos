@@ -1,4 +1,5 @@
 import { route } from "@/server/api/router";
+import { badRequest } from "@/server/http";
 import * as calendar from "@/server/services/calendar";
 
 /**
@@ -51,5 +52,28 @@ export function registerCalendarRoutes() {
   route({
     method: "POST", pattern: "calendar/feed/regenerate", permission: "events.manage",
     handler: async (ctx) => calendar.regenerateCalendarFeedToken(ctx.user!),
+  });
+}
+
+/** Unified agenda. The route gate is any authenticated user; each source is
+ *  permission-checked inside the service. */
+export function registerUnifiedCalendarRoutes() {
+  route({
+    method: "GET",
+    pattern: "calendar",
+    permission: "",
+    handler: async (ctx) => {
+      const from = new Date(ctx.query.get("from") ?? "");
+      const to = new Date(ctx.query.get("to") ?? "");
+      if (isNaN(from.getTime()) || isNaN(to.getTime()) || to <= from) {
+        throw badRequest("from and to must be valid dates in order.");
+      }
+      // Close the window to at most 92 days so a malformed request can't scan
+      // years of records.
+      if (to.getTime() - from.getTime() > 92 * 24 * 3600_000) {
+        throw badRequest("The calendar window cannot exceed 92 days.");
+      }
+      return { items: await calendar.calendarRange(ctx.user!, from, to) };
+    },
   });
 }

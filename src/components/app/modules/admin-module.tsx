@@ -160,7 +160,7 @@ function randomPassword(): string {
 // ── module ───────────────────────────────────────────────────────────────────
 /** Icons for the module access matrix rows (mirrors the nav registry + Shepherd AI). */
 const MATRIX_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
-  dashboard: LayoutDashboard, people: UsersIcon, groups: UsersRound, checkin: ScanLine,
+  dashboard: LayoutDashboard, calendar: CalendarDays, people: UsersIcon, groups: UsersRound, checkin: ScanLine,
   events: CalendarDays, volunteers: HandHeart, care: HeartHandshake, pipeline: GitBranch,
   sermons: BookOpen, giving: HandCoins, accounting: Landmark, comms: Megaphone,
   whatsapp: MessageCircle, reports: BarChart3, workflows: Workflow, admin: Settings,
