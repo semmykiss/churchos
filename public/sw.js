@@ -1,21 +1,67 @@
 /**
- * Grace ChMS service worker — Web Push delivery + PWA shell.
+ * ChurchOS service worker — push delivery + offline app shell.
  *
- * Push payloads: JSON { title?, body?, url?, tag? } — all optional; the
- * notification falls back to the app name and opens the app root.
- * notificationclick focuses an existing window when there is one.
+ * Safely offline: only PUBLIC static assets are cached. API responses are
+ * never stored here (they carry tenant/session data); previously viewed records
+ * are restored per-user by the React Query cache in offline-cache.tsx instead.
  */
 
-const APP_NAME = "Grace ChMS";
+const VERSION = "chms-shell-v3";
+const SHELL = [
+  "/",
+  "/manifest.webmanifest",
+  "/pwa-192.png",
+  "/pwa-512.png",
+  "/pwa-maskable-192.png",
+  "/pwa-maskable-512.png",
+  "/logo.svg",
+];
 
-self.addEventListener("install", () => {
-  // take over as soon as possible — there is no offline shell to precache yet
-  self.skipWaiting();
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches.open(VERSION).then((cache) => cache.addAll(SHELL)).catch(() => undefined).then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim())
+  );
 });
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  // Never intercept API traffic — auth cookies and tenant data must stay live.
+  if (url.pathname.startsWith("/api/")) return;
+
+  if (req.mode === "navigate") {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(VERSION).then((c) => c.put("/", copy)).catch(() => undefined);
+          return res;
+        })
+        .catch(() => caches.match("/").then((hit) => hit || Response.error()))
+    );
+    return;
+  }
+
+  event.respondWith(
+    caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(VERSION).then((c) => c.put(req, copy)).catch(() => undefined);
+      }
+      return res;
+    }))
+  );
+});
+
+const APP_NAME = "ChurchOS";
 
 self.addEventListener("push", (event) => {
   let payload = {};
@@ -25,10 +71,9 @@ self.addEventListener("push", (event) => {
     payload = { body: event.data ? event.data.text() : "" };
   }
   const title = payload.title || APP_NAME;
-  const body = payload.body || "You have a new update in Grace ChMS.";
-  const tag = payload.tag || "gracechms";
+  const body = payload.body || "You have a new update in ChurchOS.";
+  const tag = payload.tag || "churchos";
   const url = payload.url || "/";
-
   event.waitUntil(
     self.registration.showNotification(title, {
       body: body.slice(0, 300),

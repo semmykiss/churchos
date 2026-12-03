@@ -32,8 +32,12 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  Church, LogOut, Menu, MapPin, Search, Settings, UserRound, ChevronDown,
+  CalendarRange, Church, HandCoins, LayoutDashboard, LogOut, MapPin, Menu,
+  QrCode, Search, Settings, UserRound, Users, ChevronDown,
 } from "lucide-react";
+import { QrScanDialog } from "@/components/app/events/qr";
+import { OfflineBadge } from "@/components/app/pwa/offline-cache";
+import { toast } from "sonner";
 
 interface ShellProps {
   user: SessionUser;
@@ -45,6 +49,7 @@ interface ShellProps {
 
 export default function AppShell({ user, active, onNavigate, onLogout, children }: ShellProps) {
   const [navOpen, setNavOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [orgLogoUrl, setOrgLogoUrl] = useState<string | null>(null);
   const reduce = useReducedMotion();
@@ -58,6 +63,24 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
   // the assistant switched off.
   const aiInfo = useAiToolSchema(true);
   const shepherdVisible = aiInfo.data?.enabled === true && moduleLevel(user, "ai") >= 1;
+  const canCheckIn = canDo(user, "events.manage");
+
+  async function handleScan(token: string) {
+    try {
+      if (canCheckIn) {
+        const res = await api.post<{ message?: string }>("/events/check-in", { qrToken: token });
+        toast.success(res.message ?? "Checked in.");
+      } else {
+        const ticket = await api.get<{ guestName?: string; eventName: string; status: string }>(
+          `/public/tickets/${encodeURIComponent(token)}`,
+        );
+        toast.success(`${ticket.guestName ?? "Guest"} · ${ticket.eventName} · ${ticket.status}`);
+      }
+      setScanOpen(false);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not read that code.");
+    }
+  }
 
   // cross-module navigation requests (e.g. a notification click) hop through here
   useEffect(() => {
@@ -205,8 +228,9 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
   return (
     <div className="flex min-h-screen flex-col overflow-x-clip bg-background">
       {palette}
+      <OfflineBadge />
 
-      <div className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col p-3 sm:p-4">
+      <div className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col p-3 pb-24 sm:p-4 sm:pb-24 lg:pb-4">
         <div className="flex flex-1 gap-3 sm:gap-4">
 
           {/* ── Desktop sidebar — floating white rounded panel ─────────────── */}
@@ -376,7 +400,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
             </main>
 
             {/* Sticky footer (mt-auto pins it to the bottom on short pages) */}
-            <footer className="mt-auto no-print">
+            <footer className="mt-auto hidden no-print lg:block">
               <div className="flex flex-col items-center justify-between gap-1.5 px-1 pb-1 pt-1.5 text-[11px] text-ink-muted sm:flex-row">
                 <p>ChurchOS · Church management workspace</p>
                 <p>Signed in as {user.name} · {user.roleNames.join(", ")}</p>
@@ -386,6 +410,75 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
         </div>
       </div>
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} user={user} />
+
+      {/* Mobile quick bar — native-app style bottom tabs with a scan action. */}
+      <nav
+        aria-label="Quick navigation"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden no-print"
+      >
+        <div className="mx-auto grid max-w-md grid-cols-5 items-center px-2 py-1.5">
+          {([
+            { key: "dashboard", label: "Home", icon: LayoutDashboard },
+            { key: "calendar", label: "Calendar", icon: CalendarRange },
+          ] as const).map((tab) => {
+            const Icon = tab.icon;
+            const available = mods.some((m) => m.key === tab.key);
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                aria-label={tab.label}
+                aria-current={active === tab.key ? "page" : undefined}
+                onClick={() => available ? onNavigate(tab.key) : setNavOpen(true)}
+                className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition-colors ${active === tab.key ? "text-primary" : "text-ink-muted"}`}
+              >
+                <Icon className="h-5 w-5" aria-hidden /> {tab.label}
+              </button>
+            );
+          })}
+
+          <div className="flex justify-center">
+            <button
+              type="button"
+              aria-label="Scan a QR code"
+              onClick={() => setScanOpen(true)}
+              className="-mt-6 grid h-14 w-14 place-items-center rounded-full border-4 border-surface bg-primary text-primary-foreground shadow-lg transition-transform active:scale-95"
+            >
+              <QrCode className="h-6 w-6" aria-hidden />
+            </button>
+          </div>
+
+          {([
+            { key: "people", label: "People", icon: Users },
+            { key: "giving", label: "Give", icon: HandCoins },
+          ] as const).map((tab) => {
+            const Icon = tab.icon;
+            const available = mods.some((m) => m.key === tab.key);
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                aria-label={tab.label}
+                aria-current={active === tab.key ? "page" : undefined}
+                onClick={() => available ? onNavigate(tab.key) : setNavOpen(true)}
+                className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition-colors ${active === tab.key ? "text-primary" : "text-ink-muted"}`}
+              >
+                <Icon className="h-5 w-5" aria-hidden /> {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <QrScanDialog
+        open={scanOpen}
+        onOpenChange={setScanOpen}
+        onToken={(token) => void handleScan(token)}
+        title={canCheckIn ? "Scan a ticket" : "Look up a ticket"}
+        description={canCheckIn
+          ? "Point the camera at an attendee's QR code — each scan checks in one seat."
+          : "Point the camera at a ticket code to see its event and status."}
+      />
     </div>
   );
 }

@@ -18,6 +18,7 @@ import { LoadingBlock } from "@/components/app/shared";
 import { Toaster } from "@/components/ui/sonner";
 import { ThemeProvider, useTheme, parseUserTheme } from "@/components/app/theme/theme";
 import { ensureServiceWorker } from "@/components/app/pwa/push";
+import { useOfflineCache } from "@/components/app/pwa/offline-cache";
 import ResetPasswordScreen from "@/components/app/reset-password-screen";
 
 // People CRM Phase 7 — public visitor connect card (#/connect/:slug),
@@ -45,6 +46,8 @@ function Inner() {
   const theme = useTheme();
   const [user, setUser] = useState<SessionUser | null>(null);
   const [booting, setBooting] = useState(true);
+  // Restore/persist each user's last-viewed records for offline reads.
+  useOfflineCache(queryClient, user?.userId);
   // Hash deep-links (Phase 4): #/people/:id opens straight into the People CRM
   // profile — the module itself reads the id from the hash on mount.
   // Phase 5: #/giving lets the profile's Giving tab deep-link to the module.
