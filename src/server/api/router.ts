@@ -281,6 +281,7 @@ function registerModules(): Promise<void> {
       const { registerDocumentRoutes } = await import("@/server/api/routes/documents");
       const { registerCelebrationRoutes } = await import("@/server/api/routes/celebration");
       const { registerMeetingRoutes } = await import("@/server/api/routes/meetings");
+      const { registerSearchRoutes } = await import("@/server/api/routes/search");
       registerAuthRoutes();
       registerProfileRoutes();
       registerPeopleRoutes();
@@ -308,6 +309,7 @@ function registerModules(): Promise<void> {
       registerAiRoutes();
       registerTenantRoutes();
       registerWhatsAppRoutes();
+      registerSearchRoutes();
       registerPipelineRoutes();
       registerAiBeyondRoutes();
       registerPublicFormRoutes();

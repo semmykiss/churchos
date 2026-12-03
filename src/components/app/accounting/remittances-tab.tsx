@@ -211,7 +211,7 @@ function RulesAndAccounts({ canManage }: { canManage: boolean }) {
           <div className="overflow-x-auto"><Table>
             <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Tier</TableHead><TableHead>Bank</TableHead><TableHead>NUBAN</TableHead><TableHead>Accounts</TableHead></TableRow></TableHeader>
             <TableBody>{dests.map((d) => (
-              <TableRow key={d.id}><TableCell className="font-medium">{d.name}</TableCell><TableCell className="text-xs">{REMITTANCE_TIERS[d.tier] ?? d.tier}</TableCell><TableCell className="text-xs">{d.bankName ?? "—"}</TableCell><TableCell className="font-mono text-xs">{d.accountNumberNuban ?? "—"}</TableCell><TableCell className="text-xs text-muted-foreground">{d.liabilityAccountId && d.expenseAccountId ? "mapped" : "⚠ map accounts"}</TableCell></TableRow>
+              <TableRow key={d.id}><TableCell className="font-medium">{d.name}</TableCell><TableCell className="text-xs">{REMITTANCE_TIERS[d.tier] ?? d.tier}</TableCell><TableCell className="text-xs">{d.bankName ?? "—"}</TableCell><TableCell className="font-mono text-xs">{d.accountNumberNuban ?? "—"}</TableCell><TableCell className="text-xs text-muted-foreground">{d.liabilityAccountId && d.expenseAccountId ? "mapped" : "map accounts"}</TableCell></TableRow>
             ))}</TableBody>
           </Table></div>
         )}

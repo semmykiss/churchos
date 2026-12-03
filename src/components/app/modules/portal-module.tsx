@@ -595,12 +595,12 @@ function GiveDialog({ open, onClose, funds }: { open: boolean; onClose: () => vo
                     className={cn(
                       "rounded-md border py-2 text-sm font-semibold transition-colors",
                       chip === a && custom.trim() === ""
-                        ? "border-teal-700 bg-teal-700 text-white dark:bg-teal-600 dark:border-teal-600"
+                        ? "border-primary bg-primary text-primary-foreground"
                         : "hover:bg-accent",
                     )}
                     onClick={() => { setChip(a); setCustom(""); }}
                   >
-                    ${a}
+                    {"\u20A6"}{a}
                   </button>
                 ))}
               </div>
@@ -623,10 +623,10 @@ function GiveDialog({ open, onClose, funds }: { open: boolean; onClose: () => vo
             <div className="space-y-1.5">
               <Label>Frequency</Label>
               <RadioGroup value={frequency} onValueChange={setFrequency} className="grid grid-cols-2 gap-2">
-                <Label htmlFor="freq-one" className="flex cursor-pointer items-center gap-2 rounded-md border p-3 text-sm font-normal has-[button[data-state=checked]]:border-teal-700">
+                <Label htmlFor="freq-one" className="flex cursor-pointer items-center gap-2 rounded-md border p-3 text-sm font-normal has-[button[data-state=checked]]:border-primary">
                   <RadioGroupItem value="one_time" id="freq-one" /> One-time
                 </Label>
-                <Label htmlFor="freq-month" className="flex cursor-pointer items-center gap-2 rounded-md border p-3 text-sm font-normal has-[button[data-state=checked]]:border-teal-700">
+                <Label htmlFor="freq-month" className="flex cursor-pointer items-center gap-2 rounded-md border p-3 text-sm font-normal has-[button[data-state=checked]]:border-primary">
                   <RadioGroupItem value="monthly" id="freq-month" /> Monthly
                 </Label>
               </RadioGroup>
@@ -638,7 +638,7 @@ function GiveDialog({ open, onClose, funds }: { open: boolean; onClose: () => vo
                 <SelectTrigger aria-label="Payment method"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="card">Card</SelectItem>
-                  <SelectItem value="ach">Bank (ACH)</SelectItem>
+                  <SelectItem value="ach">Bank transfer</SelectItem>
                   <SelectItem value="cash">Cash — hand in at church</SelectItem>
                 </SelectContent>
               </Select>
@@ -807,7 +807,7 @@ function EventsTicketsCard() {
                       </span>
                     ) : (
                       <span className="rounded-full bg-success-bg px-2 py-0.5 text-xs font-medium text-success">
-                        Registered ✓ · {e.myRegistration.quantity} seat(s)
+                        Registered · {e.myRegistration.quantity} seat(s)
                       </span>
                     )}
                     <span className="text-xs text-muted-foreground">Ticket under “My tickets” →</span>

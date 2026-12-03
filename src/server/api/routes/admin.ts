@@ -15,6 +15,13 @@ export function registerAdminRoutes() {
     handler: async (ctx) => admin.permissionMatrix(ctx.user!),
   });
 
+  // First-run checklist progress — read-only booleans/counts; any staff viewer
+  // of the dashboard may read it (widgets deep-link to their modules).
+  route({
+    method: "GET", pattern: "admin/setup-status", permission: "reports.view",
+    handler: async (ctx) => admin.setupStatus(ctx.user!),
+  });
+
   route({
     method: "GET", pattern: "audit-log", permission: "audit.view",
     handler: async (ctx) =>

@@ -115,6 +115,45 @@ export async function auditLog(user: SessionUser, q: { page?: number; action?: s
   };
 }
 
+// ── first-run setup status ───────────────────────────────────────────────────
+
+export interface SetupStatus {
+  steps: { key: string; label: string; description: string; href: string; done: boolean }[];
+  complete: boolean;
+}
+
+/**
+ * Progress through the first-run checklist. Read-only booleans + counts only
+ * (no sensitive payloads), safe for any staff viewer — the dashboard gates the
+ * widget client-side by the same permissions as each target module.
+ */
+export async function setupStatus(user: SessionUser): Promise<SetupStatus> {
+  const orgId = user.orgId;
+  const [people, staffUsers, funds, groups, eventsUpcoming, logoKey] = await Promise.all([
+    db.person.count({ where: { orgId, status: { notIn: ["archived", "deceased"] } } }),
+    db.membership.count({ where: { orgId, user: { is: { status: { not: "disabled" } } } } }),
+    db.fund.count({ where: { orgId } }),
+    db.group.count({ where: { orgId, deletedAt: null } }),
+    db.event.count({ where: { orgId, status: "scheduled", startsAt: { gte: new Date() } } }),
+    (async () => {
+      const org = await db.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
+      const s = j<Record<string, unknown>>(org?.settings, {});
+      return typeof s?.logoStorageKey === "string" && s.logoStorageKey ? true : false;
+    })(),
+  ]);
+
+  const steps = [
+    { key: "logo", label: "Upload your church logo", description: "Brand the workspace for your team and guest pages.", href: "admin", done: logoKey },
+    { key: "people", label: "Add or import your people", description: people > 0 ? `${people} people in the directory.` : "Bulk-import from a CSV or add them one by one.", href: "people", done: people > 0 },
+    { key: "team", label: "Invite your team", description: staffUsers > 1 ? `${staffUsers} staff accounts active.` : "Give leaders and admins their own sign-in.", href: "admin", done: staffUsers > 1 },
+    { key: "funds", label: "Set up giving funds", description: funds > 0 ? `${funds} funds configured.` : "Tithe, building, missions — create the funds you collect for.", href: "giving", done: funds > 0 },
+    { key: "groups", label: "Create departments or groups", description: groups > 0 ? `${groups} groups active.` : "Organize people into ministries, classes and teams.", href: "groups", done: groups > 0 },
+    { key: "events", label: "Schedule your first event", description: eventsUpcoming > 0 ? `${eventsUpcoming} upcoming on the calendar.` : "A Sunday service, rehearsal or meeting.", href: "events", done: eventsUpcoming > 0 },
+  ];
+
+  return { steps, complete: steps.every((s) => s.done) };
+}
+
 // ── settings ─────────────────────────────────────────────────────────────────
 
 export async function getSettings(user: SessionUser) {

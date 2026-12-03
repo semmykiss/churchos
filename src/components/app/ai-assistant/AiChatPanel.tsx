@@ -118,7 +118,7 @@ export default function AiChatPanel({ user, onClose }: { user: SessionUser; onCl
                 <div className="flex flex-col items-center gap-2.5 pt-6 text-center">
                   <ShepherdAvatar size="lg" shape="xl" />
                   <div>
-                    <p className="text-base font-semibold">Hello, {user.name.split(" ")[0]} 👋</p>
+                    <p className="text-base font-semibold">Hello, {user.name.split(" ")[0]}</p>
                     <p className="mt-0.5 max-w-xs text-xs leading-relaxed text-muted-foreground">
                       {assistantName} can only see what your role is allowed to see — and every data lookup is logged. Ask about your giving, reports, scripture, or just talk.
                     </p>

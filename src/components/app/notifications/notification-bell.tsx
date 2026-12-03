@@ -44,12 +44,12 @@ const MODULE_ICON: Record<string, React.ComponentType<{ className?: string }>> =
 };
 
 const MODULE_TINT: Record<string, string> = {
-  chat: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
-  volunteers: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
-  care: "bg-rose-500/12 text-rose-600 dark:text-rose-400",
-  comms: "bg-violet-500/12 text-violet-600 dark:text-violet-400",
-  groups: "bg-teal-500/12 text-teal-600 dark:text-teal-400",
-  events: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
+  chat: "bg-success-bg text-success",
+  volunteers: "bg-warning-bg text-warning",
+  care: "bg-danger-bg text-danger",
+  comms: "bg-violet-bg text-violet",
+  groups: "bg-info-bg text-info",
+  events: "bg-warning-bg text-warning",
 };
 
 export default function NotificationBell({ className }: { className?: string }) {
@@ -110,7 +110,7 @@ export default function NotificationBell({ className }: { className?: string }) 
           <Bell className="h-4.5 w-4.5" />
           {unread > 0 && (
             <span
-              className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold leading-none text-white shadow-sm"
+              className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-bold leading-none text-white shadow-sm"
               aria-hidden
             >
               {unread > 99 ? "99+" : unread}
@@ -170,7 +170,7 @@ export default function NotificationBell({ className }: { className?: string }) 
                         </span>
                         {n.body && <span className="mt-0.5 line-clamp-2 block text-xs leading-snug text-muted-foreground">{n.body}</span>}
                       </span>
-                      {!n.read && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-label="unread" />}
+                      {!n.read && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-primary" aria-label="unread" />}
                     </button>
                   </li>
                 );

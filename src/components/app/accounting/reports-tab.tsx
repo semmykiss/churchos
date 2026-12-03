@@ -333,7 +333,7 @@ function PositionBody({ data }: { data: PositionData | undefined }) {
   if (!data.assets.length && !data.liabilities.length && !data.netAssets.length) return <EmptyPeriod />;
   return (
     <div className="space-y-4">
-      <CheckBanner okLabel="Assets = Liabilities + Net Assets ✓" checkCents={data.checkCents} />
+      <CheckBanner okLabel="Assets = Liabilities + Net Assets" checkCents={data.checkCents} />
       <div className="grid gap-4 lg:grid-cols-3">
         {columns.map(([label, list]) => (
           <div key={label}>

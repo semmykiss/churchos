@@ -378,7 +378,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
             {/* Sticky footer (mt-auto pins it to the bottom on short pages) */}
             <footer className="mt-auto no-print">
               <div className="flex flex-col items-center justify-between gap-1.5 px-1 pb-1 pt-1.5 text-[11px] text-ink-muted sm:flex-row">
-                <p>Grace ChMS · Church management workspace</p>
+                <p>ChurchOS · Church management workspace</p>
                 <p>Signed in as {user.name} · {user.roleNames.join(", ")}</p>
               </div>
             </footer>

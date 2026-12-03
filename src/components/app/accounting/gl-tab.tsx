@@ -528,7 +528,7 @@ function JournalSection({ user, canManage }: { user: SessionUser; canManage: boo
           { label: "Total credits", value: fmtMoney(totalCredits) },
           {
             label: "Debits = credits",
-            value: inBalance ? "✓ Balanced" : `Off by ${fmtMoney(Math.abs(totalDebits - totalCredits))}`,
+            value: inBalance ? "Balanced" : `Off by ${fmtMoney(Math.abs(totalDebits - totalCredits))}`,
             tone: inBalance ? "positive" : "negative",
           },
         ]}
@@ -894,7 +894,7 @@ function ManualEntryDialog({ onClose }: { onClose: () => void }) {
         >
           Debits <span className="font-mono">{fmtMoney(debitTotal)}</span> · Credits{" "}
           <span className="font-mono">{fmtMoney(creditTotal)}</span>{" "}
-          {stripOk ? "✓ Balanced" : `— off by ${fmtMoney(Math.abs(debitTotal - creditTotal))}`}
+          {stripOk ? "Balanced" : `— off by ${fmtMoney(Math.abs(debitTotal - creditTotal))}`}
         </div>
 
         <DialogFooter>

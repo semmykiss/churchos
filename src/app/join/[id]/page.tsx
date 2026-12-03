@@ -1,7 +1,7 @@
 import GuestJoin from "@/components/app/meetings/guest-join";
 
 export const metadata = {
-  title: "Join meeting — Grace ChMS",
+  title: "Join meeting — ChurchOS",
   description: "Join a meeting hosted by your church.",
   robots: { index: false, follow: false },
 };

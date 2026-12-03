@@ -172,12 +172,12 @@ const MATRIX_GROUP_LABELS: Record<string, string> = {
   system: "System", ai: "AI Assistant",
 };
 
-// Check-in & Volunteers modules are disabled (commented out of the nav registry).
-// Their rows are hidden from the access-matrix UI; stored matrices & permissions
-// keep their values untouched, so re-enabling the modules is lossless.
-const HIDDEN_ACCESS_MODULES = new Set(["checkin", "volunteers"]);
-/** Permission-catalogue groups of the disabled modules (module = first segment of the permission key: checkin.*, schedule.*, serving.*). */
-const HIDDEN_PERM_GROUPS = new Set(["checkin", "schedule", "serving"]);
+// Check-in & Volunteers are live modules again. Historically they were hidden
+// from the access-matrix UI while disabled; stored matrices & permissions kept
+// their values untouched, so nothing needs migrating — their rows render now.
+const HIDDEN_ACCESS_MODULES = new Set<string>([]);
+/** Permission-catalogue groups kept out of the matrix editor (none currently). */
+const HIDDEN_PERM_GROUPS = new Set<string>([]);
 
 export default function AdminModule({ user }: ModuleProps) {
   const [tab, setTab] = useState("roles");
@@ -382,7 +382,7 @@ function AccessTab({ onManageUsers }: { onManageUsers: () => void }) {
                         <span className="truncate text-sm font-medium">{r.name}</span>
                         {r.isSystem
                           ? <Badge variant="outline" className="shrink-0">System</Badge>
-                          : <Badge className="shrink-0 bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200">Custom</Badge>}
+                          : <Badge className="shrink-0 bg-success-bg text-success">Custom</Badge>}
                       </span>
                       <span className="mt-0.5 block text-xs text-muted-foreground">
                         {r.key === "owner" ? "Full access" : `${Object.values(r.accessMatrix ?? {}).filter((v) => v > 0).length || "—"} modules on · ${r.permissions.length} advanced grants`} · {r.memberCount} {r.memberCount === 1 ? "member" : "members"}
@@ -407,7 +407,7 @@ function AccessTab({ onManageUsers }: { onManageUsers: () => void }) {
                         {role.name}
                         {role.isSystem
                           ? <Badge variant="outline">System</Badge>
-                          : <Badge className="bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200">Custom</Badge>}
+                          : <Badge className="bg-success-bg text-success">Custom</Badge>}
                         {role.heldByYou ? <Badge variant="outline">Your role</Badge> : null}
                       </CardTitle>
                       <p className="mt-1 font-mono text-[11px] text-muted-foreground">{role.key} · assigned to {role.memberCount} {role.memberCount === 1 ? "member" : "members"}</p>
@@ -447,7 +447,7 @@ function AccessTab({ onManageUsers }: { onManageUsers: () => void }) {
                 </CardHeader>
                 <CardContent className="space-y-4 px-4">
                   {role.key === "owner" ? (
-                    <Alert className="border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/40">
+                    <Alert className="border-warning/30 bg-warning-bg">
                       <Lock />
                       <AlertTitle>Full access by design</AlertTitle>
                       <AlertDescription>
@@ -638,7 +638,7 @@ function LevelsEditor({ role, modules, canManage, saving, onSave }: {
       {locked ? null : (
         <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
           {dirty ? (
-            <span className="mr-auto text-xs font-medium text-amber-700 dark:text-amber-400">
+            <span className="mr-auto text-xs font-medium text-warning">
               Unsaved changes — applied on members&apos; next request after saving.
             </span>
           ) : (
@@ -718,11 +718,11 @@ function MatrixView({ modules, roles, canManage, onToggle, pending }: {
                               className="mx-auto flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-accent"
                             >
                               {has
-                                ? <Check className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                                ? <Check className="h-4 w-4 text-success" />
                                 : <span className="text-muted-foreground/50">—</span>}
                             </button>
                           ) : has ? (
-                            <Check className="mx-auto h-4 w-4 text-teal-700 dark:text-teal-400" aria-label={`${r.name} has ${p.key}`} />
+                            <Check className="mx-auto h-4 w-4 text-success" aria-label={`${r.name} has ${p.key}`} />
                           ) : (
                             <span className="text-muted-foreground/50" aria-label={`${r.name} does not have ${p.key}`}>—</span>
                           )}
@@ -813,7 +813,7 @@ function NewRoleDialog({ roles, catalogue, onClose, onCreated }: {
               </SelectContent>
             </Select>
             {startFrom !== "blank" && roles.find((r) => r.id === startFrom)?.key === "owner" ? (
-              <p className="text-xs text-amber-700 dark:text-amber-400">Copying Owner grants every permission explicitly — trim it down after creating.</p>
+              <p className="text-xs text-warning">Copying Owner grants every permission explicitly — trim it down after creating.</p>
             ) : null}
           </div>
         </div>
@@ -1121,8 +1121,8 @@ function RoleCheckList({ roles, selected, onToggle }: {
               <span className="text-sm font-medium">{r.name}</span>
               {r.isSystem
                 ? <Badge variant="outline" className="text-[10px]">System</Badge>
-                : <Badge className="bg-teal-100 text-teal-900 text-[10px] dark:bg-teal-950 dark:text-teal-200">Custom</Badge>}
-              {r.key === "owner" ? <Badge variant="outline" className="border-amber-300 text-[10px] text-amber-700 dark:border-amber-700 dark:text-amber-400">Full access</Badge> : null}
+                : <Badge className="bg-success-bg text-success text-[10px]">Custom</Badge>}
+              {r.key === "owner" ? <Badge variant="outline" className="border-warning/40 text-[10px] text-warning">Full access</Badge> : null}
             </span>
             <span className="block truncate font-mono text-[10px] text-muted-foreground">
               {r.key} · {r.key === "owner" ? "every permission" : `${r.permissions.length} permissions`} · {r.memberCount} assigned
@@ -1291,7 +1291,7 @@ function AddUserDialog({ roles, onClose, onCreated }: { roles: AccessRole[]; onC
                             <span className="block truncate text-sm font-medium">{p.firstName} {p.lastName}</span>
                             <span className="block truncate text-xs text-muted-foreground">{p.email ?? "no email on file"}</span>
                           </span>
-                          {personId === p.id ? <Check className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" /> : null}
+                          {personId === p.id ? <Check className="h-4 w-4 shrink-0 text-success" /> : null}
                         </button>
                       ))}
                     </div>
@@ -1338,7 +1338,7 @@ function AddUserDialog({ roles, onClose, onCreated }: { roles: AccessRole[]; onC
             <Label>Roles ({roleIds.size} selected)</Label>
             <RoleCheckList roles={roles} selected={roleIds} onToggle={toggleRole} />
             {[...roleIds].some((id) => roles.find((r) => r.id === id)?.key === "owner") ? (
-              <p className="text-xs text-amber-700 dark:text-amber-400">Careful: Owner grants full access, including role management.</p>
+              <p className="text-xs text-warning">Careful: Owner grants full access, including role management.</p>
             ) : null}
           </div>
         </div>
@@ -1551,8 +1551,8 @@ function ImportTab() {
               <div className="space-y-3 rounded-md border p-3">
                 <div className="grid grid-cols-3 gap-3 text-center">
                   <div><p className="text-2xl font-semibold tabular-nums">{staged.stats.rows ?? 0}</p><p className="text-xs text-muted-foreground">Rows</p></div>
-                  <div><p className="text-2xl font-semibold tabular-nums text-teal-700 dark:text-teal-400">{staged.stats.valid ?? 0}</p><p className="text-xs text-muted-foreground">Valid</p></div>
-                  <div><p className="text-2xl font-semibold tabular-nums text-amber-700 dark:text-amber-400">{staged.stats.duplicates ?? 0}</p><p className="text-xs text-muted-foreground">Duplicates</p></div>
+                  <div><p className="text-2xl font-semibold tabular-nums text-success">{staged.stats.valid ?? 0}</p><p className="text-xs text-muted-foreground">Valid</p></div>
+                  <div><p className="text-2xl font-semibold tabular-nums text-warning">{staged.stats.duplicates ?? 0}</p><p className="text-xs text-muted-foreground">Duplicates</p></div>
                 </div>
 
                 {staged.stats.errors?.length ? (
@@ -1563,13 +1563,13 @@ function ImportTab() {
                         {staged.stats.errors.map((e, i) => (
                           <TableRow key={i}>
                             <TableCell className="tabular-nums">{e.row}</TableCell>
-                            <TableCell className="text-sm text-red-700 dark:text-red-400">{e.reason}</TableCell>
+                            <TableCell className="text-sm text-danger">{e.reason}</TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
                     </Table>
                   </div>
-                ) : <p className="text-xs text-teal-700 dark:text-teal-400">No row errors — every row has a name and a way to be contacted.</p>}
+                ) : <p className="text-xs text-success">No row errors — every row has a name and a way to be contacted.</p>}
 
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
@@ -2091,7 +2091,7 @@ function AiHealthStrip() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium">Reasoning service</p>
         {h.provider.configured ? (
-          <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">
+          <Badge className="bg-success-bg text-success hover:bg-success-bg">
             Connected · {h.provider.source === "env" ? "environment" : "config file"}
           </Badge>
         ) : (
@@ -2138,8 +2138,8 @@ interface IntegrationDTO {
 }
 
 function IntegrationStatusBadge({ item }: { item: { enabled: boolean; configured: boolean } }) {
-  if (item.enabled && item.configured) return <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">Active</Badge>;
-  if (item.enabled) return <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">Incomplete</Badge>;
+  if (item.enabled && item.configured) return <Badge className="bg-success-bg text-success hover:bg-success-bg">Active</Badge>;
+  if (item.enabled) return <Badge className="bg-warning-bg text-warning hover:bg-warning-bg">Incomplete</Badge>;
   return <Badge variant="secondary">Off — simulated delivery</Badge>;
 }
 

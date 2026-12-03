@@ -34,11 +34,11 @@ export const DEPARTMENTS = ["Music", "Media", "Maintenance", "Children", "Welfar
 
 export const PV_STATUS_LABELS: Record<string, { label: string; tone: string }> = {
   draft: { label: "Draft", tone: "bg-muted text-muted-foreground" },
-  pending_approval: { label: "Pending Approval", tone: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" },
-  approved: { label: "Approved — awaiting accountant", tone: "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200" },
+  pending_approval: { label: "Pending Approval", tone: "bg-warning-bg text-warning" },
+  approved: { label: "Approved — awaiting accountant", tone: "bg-info-bg text-info" },
   confirmed: { label: "Confirmed — ready to pay", tone: "bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200" },
-  paid: { label: "Paid", tone: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200" },
-  rejected: { label: "Rejected", tone: "bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200" },
+  paid: { label: "Paid", tone: "bg-success-bg text-success" },
+  rejected: { label: "Rejected", tone: "bg-danger-bg text-danger" },
   void: { label: "Void", tone: "bg-muted text-muted-foreground line-through" },
 };
 
@@ -50,18 +50,18 @@ export const PAYROLL_KIND_LABELS: Record<string, string> = {
 
 export const PAYROLL_RUN_STATUS_LABELS: Record<string, { label: string; tone: string }> = {
   draft: { label: "Draft", tone: "bg-muted text-muted-foreground" },
-  pending_approval: { label: "Pending Approval", tone: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" },
-  approved: { label: "Approved — ready to post", tone: "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200" },
-  posted: { label: "Posted", tone: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200" },
-  rejected: { label: "Returned", tone: "bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200" },
+  pending_approval: { label: "Pending Approval", tone: "bg-warning-bg text-warning" },
+  approved: { label: "Approved — ready to post", tone: "bg-info-bg text-info" },
+  posted: { label: "Posted", tone: "bg-success-bg text-success" },
+  rejected: { label: "Returned", tone: "bg-danger-bg text-danger" },
 };
 
 export const VERIFICATION_STATUS_LABELS: Record<string, { label: string; tone: string }> = {
   draft: { label: "Draft count sheet", tone: "bg-muted text-muted-foreground" },
-  pending_verification: { label: "Pending verification", tone: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" },
-  usher_verified: { label: "Usher verified", tone: "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200" },
-  accountant_verified: { label: "Posted to GL", tone: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200" },
-  rejected: { label: "Returned with query", tone: "bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-200" },
+  pending_verification: { label: "Pending verification", tone: "bg-warning-bg text-warning" },
+  usher_verified: { label: "Usher verified", tone: "bg-info-bg text-info" },
+  accountant_verified: { label: "Posted to GL", tone: "bg-success-bg text-success" },
+  rejected: { label: "Returned with query", tone: "bg-danger-bg text-danger" },
 };
 
 export const REMITTANCE_TIERS: Record<string, string> = {

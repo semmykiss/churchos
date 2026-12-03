@@ -15,9 +15,8 @@
  *   • New premium tokens (--surface*, --text-primary/-secondary/-muted,
  *     --success/-warning/-danger/-info ± -bg, --border-strong, --primary-hover,
  *     --accent-decorative, --tenant-*) are exposed to Tailwind via @theme.
- *   • Themes: sanctuary-light (default) · midnight · harvest · contrast.
- *     "midnight" and "contrast" also toggle the `.dark` class on <html> so any
- *     legacy `dark:` utility keeps rendering correctly.
+ *   Themes: sanctuary-light (default) and midnight ("midnight" also toggles
+ *     the `.dark` class on <html> so legacy `dark:` utilities keep working).
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
@@ -149,16 +148,16 @@
   --border-strong: #cdd4e3;
   --text-primary: #14161c;
   --text-secondary: #4b5162;
-  --text-muted: #858ca0;
+  --text-muted: #646a7a; /* 4.9:1 on canvas / 4.8:1 on sunken — AA for 11-12px helper text */
   --primary: #2f5be0;
   --primary-hover: #2448b8;
   --primary-foreground: #ffffff;
   --accent-decorative: #e2554f;
-  --success: #1f8a6b;
+  --success: #177057; /* 5.3:1 on success-bg — AA chip text */
   --success-bg: #e5f5ef;
-  --warning: #b7791f;
+  --warning: #8a5a13; /* 5.4:1 on warning-bg */
   --warning-bg: #fcf3df;
-  --danger: #d94a4a;
+  --danger: #c03636; /* 4.8:1 on danger-bg */
   --danger-bg: #fdebeb;
   --info: #2f5be0;
   --info-bg: #eaf0ff;
@@ -214,7 +213,7 @@
   --border-strong: #41425a;
   --text-primary: #f4f4f5;
   --text-secondary: #a1a1aa;
-  --text-muted: #71717a;
+  --text-muted: #a1a1aa; /* 6.9:1 on dark surface */
   --primary: #4299e1;
   --primary-hover: #3182ce;
   --primary-foreground: #0b0b0f;
@@ -265,143 +264,9 @@
   --sidebar-ring: #4299e1;
 }
 
-/* ═══ THEME: Harvest (warm alt-light — linen canvas, white floats, ink accent) ═══ */
-[data-theme="harvest"] {
-  color-scheme: light;
-
-  --background: #efe8dc;
-  --surface: #ffffff;
-  --surface-elevated: #ffffff;
-  --surface-sunken: #f6f0e5;
-  --border: #e4d9c8;
-  --border-strong: #d0c0a8;
-  --text-primary: #1b1815;
-  --text-secondary: #57534e;
-  --text-muted: #968f84;
-  --primary: #1b1815;
-  --primary-hover: #33302b;
-  --primary-foreground: #ffffff;
-  --accent-decorative: #d95040;
-  --success: #2f8757;
-  --success-bg: #e8f4ea;
-  --warning: #b4741a;
-  --warning-bg: #faf0dc;
-  --danger: #d94a4a;
-  --danger-bg: #fdecec;
-  --info: #3f74c2;
-  --info-bg: #e9f0fb;
-  --violet: #6d5fd0;
-  --violet-bg: #efecfa;
-  --ring: #1b1815;
-
-  --tenant-primary: var(--primary);
-  --tenant-logo-url: none;
-
-  --foreground: var(--text-primary);
-  --card: var(--surface);
-  --card-foreground: var(--text-primary);
-  --popover: var(--surface-elevated);
-  --popover-foreground: var(--text-primary);
-  --secondary: var(--surface-sunken);
-  --secondary-foreground: #4a453e;
-  --muted: var(--surface-sunken);
-  --muted-foreground: #75705f;
-  --accent: rgb(27 24 21 / 0.05);
-  --accent-foreground: #1b1815;
-  --destructive: #d94a4a;
-  --destructive-foreground: #ffffff;
-  --input: var(--border);
-
-  --chart-1: #3aa88f;
-  --chart-2: #e2605c;
-  --chart-3: #e8a83c;
-  --chart-4: #8b6ce8;
-  --chart-5: #d95040;
-
-  --sidebar: var(--background);
-  --sidebar-foreground: #57534e;
-  --sidebar-primary: #1b1815;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: rgb(255 255 255 / 0.85);
-  --sidebar-accent-foreground: #1b1815;
-  --sidebar-border: #ddcfc0;
-  --sidebar-ring: #1b1815;
-}
-
-/* ═══ THEME: High Contrast (accessibility — black/white, AAA, 2px borders) ═══ */
-[data-theme="contrast"] {
-  color-scheme: dark;
-
-  --background: #000000;
-  --surface: #000000;
-  --surface-elevated: #111111;
-  --surface-sunken: #1a1a1a;
-  --border: #a3a3a3; /* 7:1 on black */
-  --border-strong: #ffffff;
-  --text-primary: #ffffff;
-  --text-secondary: #e5e5e5;
-  --text-muted: #a3a3a3;
-  --primary: #ffffff;
-  --primary-hover: #e5e5e5;
-  --primary-foreground: #000000;
-  --accent-decorative: #ffd60a;
-  --success: #4ade80;
-  --success-bg: rgb(74 222 128 / 0.14);
-  --warning: #fde047;
-  --warning-bg: rgb(253 224 71 / 0.14);
-  --danger: #ff6b6b;
-  --danger-bg: rgb(255 107 107 / 0.14);
-  --info: #7dd3fc;
-  --info-bg: rgb(125 211 252 / 0.14);
-  --violet: #d6bbfb;
-  --violet-bg: rgb(214 187 251 / 0.16);
-  --ring: #ffffff;
-
-  --tenant-primary: var(--primary);
-  --tenant-logo-url: none;
-
-  --foreground: var(--text-primary);
-  --card: var(--surface);
-  --card-foreground: var(--text-primary);
-  --popover: var(--surface-elevated);
-  --popover-foreground: var(--text-primary);
-  --secondary: var(--surface-sunken);
-  --secondary-foreground: #ffffff;
-  --muted: var(--surface-sunken);
-  --muted-foreground: #d4d4d4;
-  --accent: rgb(255 255 255 / 0.10);
-  --accent-foreground: #ffffff;
-  --destructive: #ff6b6b;
-  --destructive-foreground: #000000;
-  --input: var(--border);
-
-  --chart-1: #ffffff;
-  --chart-2: #4ade80;
-  --chart-3: #fde047;
-  --chart-4: #ff6b6b;
-  --chart-5: #7dd3fc;
-
-  --sidebar: #000000;
-  --sidebar-foreground: #e5e5e5;
-  --sidebar-primary: #ffffff;
-  --sidebar-primary-foreground: #000000;
-  --sidebar-accent: rgb(255 255 255 / 0.12);
-  --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: #a3a3a3;
-  --sidebar-ring: #ffffff;
-}
-
-/* High Contrast: 2px borders on structural + interactive elements (spec §2) */
-[data-theme="contrast"] .border,
-[data-theme="contrast"] .border-t,
-[data-theme="contrast"] .border-b,
-[data-theme="contrast"] .border-l,
-[data-theme="contrast"] .border-r,
-[data-theme="contrast"] input,
-[data-theme="contrast"] textarea,
-[data-theme="contrast"] select {
-  border-width: 2px;
-}
+/* NOTE: the legacy "harvest" and "contrast" themes were removed — the runtime
+   (layout.tsx + theme.tsx) migrates stored keys to sanctuary-light / midnight,
+   so those blocks were unreachable. */
 
 @layer base {
   * {
@@ -497,16 +362,6 @@ html.theme-anim *::after {
 }
 .mesh-blob-b {
   animation: chms-mesh-b 24s ease-in-out infinite;
-}
-
-/* High Contrast: the decorative brand panel goes pure black so white headline
-   text keeps AAA contrast (bright accent mesh would wash it out). */
-[data-theme="contrast"] .brand-gradient {
-  background: #000000;
-}
-[data-theme="contrast"] .mesh-blob-a,
-[data-theme="contrast"] .mesh-blob-b {
-  opacity: 0.12;
 }
 
 /* Table row hover warmth (legacy class, kept for existing call sites) */

@@ -131,7 +131,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
           setChat((c) => (c.some((m) => m.id === evt.msg!.id) ? c : [...c, evt.msg!]));
         }
         if (evt.type === "hand" && evt.name) {
-          setChat((c) => [...c, { id: `hand-${Date.now()}`, senderName: evt.name ?? "", kind: "system", body: "✋ raised a hand", createdAt: new Date().toISOString(), mine: false }]);
+          setChat((c) => [...c, { id: `hand-${Date.now()}`, senderName: evt.name ?? "", kind: "system", body: "raised a hand", createdAt: new Date().toISOString(), mine: false }]);
         }
       } catch {
         /* ignore malformed frames */
@@ -400,7 +400,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
                   {m.kind !== "system" ? (
                     <p className="text-[10px] text-white/50">
                       {m.senderName} · {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                      {m.kind === "announcement" ? " · 📢 announcement" : ""}
+                      {m.kind === "announcement" ? " · announcement" : ""}
                     </p>
                   ) : null}
                   <p className={cn("leading-snug", m.mine && m.kind === "chat" ? "text-sky-300" : "text-white/90")}>{m.body}</p>

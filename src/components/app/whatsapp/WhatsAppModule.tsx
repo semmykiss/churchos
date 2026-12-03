@@ -6,7 +6,7 @@
  * This shell renders the header + connection badge + tab navigation;
  * every tab owns its own data fetching.
  */
-import { useApiQuery, type ModuleProps } from "@/components/app/shared";
+import { PageHeader, useApiQuery, type ModuleProps } from "@/components/app/shared";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -218,33 +218,29 @@ export default function WhatsAppModule({ user }: ModuleProps) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">WhatsApp</h1>
-          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            Two-way member engagement — inbox, broadcasts, flows and templates.
-          </p>
-        </div>
-        <div>
-          {overviewQ.isLoading ? (
+      <PageHeader
+        title="WhatsApp"
+        description="Two-way member engagement - inbox, broadcasts, flows and templates."
+        actions={
+          overviewQ.isLoading ? (
             <Skeleton className="h-6 w-36 rounded-full" aria-hidden />
           ) : ov?.connected ? (
             <Badge
               aria-label="WhatsApp connection status: connected"
-              className="border-transparent bg-emerald-100 font-medium text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
+              className="border-transparent bg-success-bg font-medium text-success"
             >
               Connected{ov.provider ? ` · ${ov.provider}` : ""}
             </Badge>
           ) : (
             <Badge
               aria-label="WhatsApp connection status: not connected"
-              className="border-transparent bg-amber-100 font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+              className="border-transparent bg-warning-bg font-medium text-warning"
             >
               Not connected
             </Badge>
-          )}
-        </div>
-      </div>
+          )
+        }
+      />
 
       <Tabs defaultValue="inbox">
         <TabsList className="max-w-full overflow-x-auto">

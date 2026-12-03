@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Sora, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { Toaster } from "@/components/ui/toaster";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -21,13 +20,14 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Grace ChMS — Church Management",
-  description: "People, groups, check-in, giving, volunteers, care and reporting in one system. Local build with SQLite.",
+  title: "ChurchOS — Church Management",
+  description:
+    "People, groups, check-in, giving, volunteers, care and reporting in one system.",
   keywords: ["church management", "ChMS", "check-in", "giving", "volunteers"],
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
-    title: "Grace ChMS",
+    title: "ChurchOS",
     statusBarStyle: "black-translucent",
   },
   icons: {
@@ -35,9 +35,10 @@ export const metadata: Metadata = {
   },
 };
 
-/** PWA presentation: standalone install gets an OS-matching chrome color. */
+/** PWA presentation: standalone install gets an OS-matching chrome color
+ *  (the Light theme's primary action color; the PWA shell stays branded). */
 export const viewport: Viewport = {
-  themeColor: "#1c1917",
+  themeColor: "#2f5be0",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -77,7 +78,6 @@ export default function RootLayout({
       >
         <script dangerouslySetInnerHTML={{ __html: themeNoFlashScript }} />
         {children}
-        <Toaster />
       </body>
     </html>
   );

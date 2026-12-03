@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { CalendarClock, CalendarPlus, Radio, Users, Clock, Video, Ban, Pencil, Repeat, UserRound, ArrowUpRight, Link2, ShieldCheck, Copy, Check, ExternalLink } from "lucide-react";
+import { CalendarClock, CalendarPlus, Radio, Users, Clock, Video, Ban, Crown, Pencil, Repeat, UserRound, ArrowUpRight, Link2, ShieldCheck, Copy, Check, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import MeetingRoom from "@/components/app/meetings/meeting-room";
@@ -841,7 +841,7 @@ function MeetingDetailDialog({ meetingId, onClosed, onJoin }: { meetingId: strin
                 {d.participants.map((p) => (
                   <div key={p.id} className="flex items-center justify-between gap-2 text-sm">
                     <span className="min-w-0 truncate">
-                      {p.role === "host" ? "👑 " : ""}
+                      {p.role === "host" ? <Crown className="mr-1 inline h-3.5 w-3.5 text-warning" aria-label="Host" /> : ""}
                       {p.name ?? "Member"} {p.isMe ? "(you)" : ""}
                     </span>
                     {m.isHost && p.status === "waiting" ? (

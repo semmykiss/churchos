@@ -202,7 +202,7 @@ export function ProfileOverview({ profile, onChanged, onOpenPerson, canGroups, c
             Directory opt-ins:{" "}
             {(["phone", "email", "birthday", "address", "anniversary"] as const).map((k) => (
               <Badge key={k} variant={p.directoryPrivacy?.[k] ? "secondary" : "outline"} className="mr-1 text-[10px] capitalize">
-                {p.directoryPrivacy?.[k] ? "✓" : "✕"} {k}
+                {p.directoryPrivacy?.[k] ? "Allowed" : "Hidden"} · {k}
               </Badge>
             ))}
           </p>

@@ -102,7 +102,7 @@ function PersonPicker({ onPick, picked, autoFocus }: {
             >
               <PersonAvatar name={`${p.firstName} ${p.lastName}`} className="h-7 w-7 text-[10px]" />
               <span className="min-w-0 flex-1 truncate font-medium">{p.firstName} {p.lastName}</span>
-              {picked?.id === p.id ? <Check className="h-4 w-4 text-teal-700" /> : null}
+              {picked?.id === p.id ? <Check className="h-4 w-4 text-success" /> : null}
             </button>
           ))}
       </div>
@@ -123,8 +123,8 @@ function TierBadge({ tier }: { tier: string }) {
 
 function UrgencyBadge({ urgency }: { urgency: string }) {
   const tone =
-    urgency === "urgent" ? "border-transparent bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200"
-    : urgency === "high" ? "border-transparent bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+    urgency === "urgent" ? "border-transparent bg-danger-bg text-danger"
+    : urgency === "high" ? "border-transparent bg-warning-bg text-warning"
     : "border-transparent bg-muted text-muted-foreground";
   return <Badge variant="outline" className={cn("capitalize", tone)}>{urgency}</Badge>;
 }
@@ -175,7 +175,7 @@ function TabsNav({ user }: ModuleProps) {
 function chip(active: boolean) {
   return cn(
     "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-    active ? "border-teal-700 bg-teal-700 text-white dark:bg-teal-600 dark:border-teal-600" : "bg-background text-muted-foreground hover:bg-accent",
+    active ? "border-primary bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:bg-accent",
   );
 }
 
@@ -226,9 +226,9 @@ function CasesTab({ user }: ModuleProps) {
             {cases.map((c) => {
               const overdue = c.status === "open" && c.dueDate && new Date(c.dueDate).getTime() < Date.now();
               return (
-                <Card key={c.id} className={cn(c.isSafeguarding && "border-red-300 dark:border-red-900")}>
+                <Card key={c.id} className={cn(c.isSafeguarding && "border-danger/40")}>
                   {c.isSafeguarding ? (
-                    <div className="rounded-t-lg bg-red-100 px-4 py-2 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" role="alert">
+                    <div className="rounded-t-lg bg-danger-bg px-4 py-2 text-xs font-medium text-danger" role="alert">
                       <span className="inline-flex items-center gap-1.5">
                         <ShieldAlert className="h-3.5 w-3.5" aria-hidden />
                         Safeguarding — mandatory reporting rules apply; record cannot be deleted.
@@ -257,7 +257,7 @@ function CasesTab({ user }: ModuleProps) {
                       <Badge variant="outline" className="capitalize">{(c.stage ?? "new").replace("_", " ")}</Badge>
                       {c.noteCount ? <Badge variant="outline">{c.noteCount} note{c.noteCount === 1 ? "" : "s"}</Badge> : null}
                       {c.dueDate ? (
-                        <span className={cn("text-xs", overdue ? "font-semibold text-red-700 dark:text-red-400" : "text-muted-foreground")}>
+                        <span className={cn("text-xs", overdue ? "font-semibold text-danger" : "text-muted-foreground")}>
                           Due {fmtDate(c.dueDate)}{overdue ? " · overdue" : ""}
                         </span>
                       ) : null}
@@ -434,7 +434,7 @@ function CaseDetailDialog({ id, onClose, canManage }: { id: string | null; onClo
               </DialogHeader>
 
               {c.isSafeguarding ? (
-                <div className="rounded-md bg-red-100 px-3 py-2 text-xs font-medium text-red-900 dark:bg-red-950 dark:text-red-200" role="alert">
+                <div className="rounded-md bg-danger-bg px-3 py-2 text-xs font-medium text-danger" role="alert">
                   <span className="inline-flex items-center gap-1.5">
                     <ShieldAlert className="h-3.5 w-3.5" aria-hidden />
                     Safeguarding — mandatory reporting rules apply; record cannot be deleted.
@@ -566,10 +566,10 @@ function CaseDetailDialog({ id, onClose, canManage }: { id: string | null; onClo
 // ── Prayer requests tab ──────────────────────────────────────────────────────
 function AudienceBadge({ audience }: { audience: string }) {
   if (audience === "private") {
-    return <Badge variant="outline" className="gap-1 border-transparent bg-stone-200 text-stone-800 dark:bg-stone-800 dark:text-stone-100"><Lock className="h-3 w-3" aria-hidden /> Private</Badge>;
+    return <Badge variant="outline" className="gap-1 border-transparent bg-muted text-muted-foreground"><Lock className="h-3 w-3" aria-hidden /> Private</Badge>;
   }
   if (audience === "church") {
-    return <Badge variant="outline" className="gap-1 border-transparent bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200"><Users className="h-3 w-3" aria-hidden /> Church-wide</Badge>;
+    return <Badge variant="outline" className="gap-1 border-transparent bg-success-bg text-success"><Users className="h-3 w-3" aria-hidden /> Church-wide</Badge>;
   }
   return <Badge variant="outline" className="capitalize">{audience}</Badge>;
 }

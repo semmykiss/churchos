@@ -341,8 +341,8 @@ const PersonRow = memo(function PersonRow(p: RowViewProps) {
         "group absolute left-0 top-0 grid w-full cursor-pointer items-center border-b border-border/50 text-[13px] outline-none transition-colors",
         "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
         p.selected
-          ? "bg-blue-50 before:absolute before:inset-y-0 before:left-0 before:z-20 before:w-0.5 before:bg-primary before:content-[''] dark:bg-blue-950"
-          : "bg-card hover:bg-slate-50 dark:hover:bg-slate-900"
+          ? "bg-primary/5 before:absolute before:inset-y-0 before:left-0 before:z-20 before:w-0.5 before:bg-primary before:content-['']"
+          : "bg-card hover:bg-surface-sunken"
       )}
       style={{ transform: `translateY(${p.start}px)`, minHeight: p.rowHeight, gridTemplateColumns: p.gridTemplate }}
     >
@@ -682,7 +682,7 @@ function CrmTableInner(props: CrmTableProps) {
           <div
             role="rowgroup"
             className={cn(
-              "sticky top-0 z-20 border-b bg-slate-50 transition-shadow dark:bg-slate-900",
+              "sticky top-0 z-20 border-b bg-surface-sunken transition-shadow",
               edges.top && "shadow-[0_6px_8px_-6px_rgb(0_0_0/0.15)]"
             )}
             style={{ minWidth }}

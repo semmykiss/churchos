@@ -161,6 +161,16 @@ export function PeopleCrm({
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
+  // Deep-link API for the ⌘K palette (and future surfaces): open a person's
+  // Profile 360 from anywhere. Idempotent when the profile is already open.
+  useEffect(() => {
+    const onOpenPerson = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (id) openProfile(id);
+    };
+    window.addEventListener("chms:person:open", onOpenPerson);
+    return () => window.removeEventListener("chms:person:open", onOpenPerson);
+  }, [openProfile]);
   const profilePerms: ProfilePerms = useMemo(
     () => ({ canEditPeople, canTags, canGroups, onEditPerson: (id: string) => setEditSheetId(id) }),
     [canEditPeople, canTags, canGroups]

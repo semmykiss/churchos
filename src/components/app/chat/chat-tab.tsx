@@ -793,7 +793,7 @@ export default function ChatTab() {
               <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
                 <MessagesSquare className="h-8 w-8 text-primary" aria-hidden />
               </div>
-              <h3 className="text-lg font-semibold">Grace ChMS Chat</h3>
+              <h3 className="text-lg font-semibold">Church chat</h3>
               <p className="max-w-sm text-sm text-muted-foreground">
                 Select a conversation to start messaging, or use{" "}
                 <span className="font-medium text-foreground">New chat</span> to reach a member, a group you

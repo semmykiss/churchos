@@ -4,10 +4,11 @@
  * Dashboard — "This Week", the pastor's Monday-morning screen.
  * Single read: GET reports/this-week. No required input.
  */
-import { toast } from "sonner";
 import {
-  ArrowRight, HandCoins, HeartHandshake, UserPlus, Users,
+  ArrowRight, CheckCircle2, Circle, HandCoins, HeartHandshake, TrendingDown, TrendingUp,
+  UserPlus, Users, X,
 } from "lucide-react";
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -67,9 +68,9 @@ interface ThisWeekReport {
 function UrgencyBadge({ urgency }: { urgency: string }) {
   const cls =
     urgency === "urgent"
-      ? "bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-200"
+      ? "bg-danger-bg text-danger"
       : urgency === "high"
-        ? "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+        ? "bg-warning-bg text-warning"
         : "bg-muted text-muted-foreground";
   return (
     <Badge variant="outline" className={cn("border-transparent font-medium capitalize", cls)}>
@@ -81,15 +82,110 @@ function UrgencyBadge({ urgency }: { urgency: string }) {
 function AttendanceDeltaSub({ report }: { report: ThisWeekReport }) {
   const delta = report.attendanceThisWeek - report.attendanceLastWeek;
   const up = delta >= 0;
+  const TrendIcon = up ? TrendingUp : TrendingDown;
   return (
     <span className="flex flex-wrap items-center gap-1">
-      <span className={cn("font-medium", up ? "text-teal-700 dark:text-teal-400" : "text-destructive")}>
-        {up ? "▲" : "▼"} {Math.abs(delta)} vs last week
+      <span className={cn("inline-flex items-center gap-1 font-medium", up ? "text-success" : "text-destructive")}>
+        <TrendIcon className="h-3.5 w-3.5" aria-hidden /> {Math.abs(delta)} vs last week
       </span>
       {report.attendanceSameWeekLastYear != null ? (
         <span className="text-muted-foreground/70">· {report.attendanceSameWeekLastYear} same week last year</span>
       ) : null}
     </span>
+  );
+}
+
+// ── First-run setup checklist ────────────────────────────────────────────────
+
+interface SetupStep { key: string; label: string; description: string; href: string; done: boolean; }
+interface SetupStatus { steps: SetupStep[]; complete: boolean; }
+
+/** View permission per checklist step — a step is only clickable when the
+ *  viewer may actually land on the target module. */
+const STEP_PERMS: Record<string, string | [string, string]> = {
+  logo: "admin.view",
+  people: "people.view",
+  team: "admin.view",
+  funds: "giving.view.all",
+  groups: "groups.view",
+  events: "events.view",
+};
+
+const SETUP_DISMISS_KEY = "chms:setup:dismissed";
+
+function stepPermitted(user: SetupUser, key: string): boolean {
+  const perm = STEP_PERMS[key];
+  if (!perm) return false;
+  return Array.isArray(perm) ? canDo(user, perm[0]) || canDo(user, perm[1]) : canDo(user, perm);
+}
+
+type SetupUser = Parameters<typeof canDo>[0];
+
+function SetupChecklist({ user }: { user: SetupUser }) {
+  const q = useApiQuery<SetupStatus>(["admin", "setup-status"], "/admin/setup-status");
+  const [dismissed, setDismissed] = useState<boolean>(() => {
+    try { return localStorage.getItem(SETUP_DISMISS_KEY) === "1"; } catch { return false; }
+  });
+
+  if (dismissed || q.error) return null;
+  const data = q.data;
+  if (!data || data.complete) return null;
+
+  const doneCount = data.steps.filter((s) => s.done).length;
+
+  return (
+    <Card>
+      <CardContent className="px-4 py-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="font-display text-[15px] font-semibold tracking-[-0.01em] text-ink">Get set up in ChurchOS</p>
+            <p className="mt-0.5 text-xs text-ink-muted">
+              {doneCount} of {data.steps.length} complete — the essentials for a working workspace.
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss the setup checklist"
+            className="rounded-md p-1 text-ink-muted transition-colors hover:bg-accent hover:text-ink"
+            onClick={() => { setDismissed(true); try { localStorage.setItem(SETUP_DISMISS_KEY, "1"); } catch { /* ignore */ } }}
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+        <ul className="mt-3 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+          {data.steps.map((s) => {
+            const permitted = stepPermitted(user, s.key);
+            const clickable = permitted && !s.done;
+            return (
+              <li key={s.key}>
+                <button
+                  type="button"
+                  disabled={!clickable}
+                  onClick={() => window.dispatchEvent(new CustomEvent("chms:navigate", { detail: s.href }))}
+                  className={cn(
+                    "flex w-full items-start gap-2.5 rounded-lg border border-transparent px-2.5 py-2 text-left transition-colors",
+                    clickable ? "cursor-pointer hover:border-border hover:bg-surface-sunken/70" : "cursor-default",
+                  )}
+                  aria-label={s.done ? `${s.label} — done` : clickable ? `${s.label} — open ${s.href}` : s.label}
+                >
+                  {s.done ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
+                  ) : (
+                    <Circle className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-hidden />
+                  )}
+                  <span className="min-w-0">
+                    <span className={cn("block truncate text-sm font-medium", s.done && "text-ink-muted line-through decoration-ink-muted/40")}>
+                      {s.label}
+                    </span>
+                    <span className="mt-0.5 block text-xs leading-snug text-ink-muted">{s.description}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -152,7 +248,7 @@ function NeedsAttentionWidget() {
                   <p
                     className={cn(
                       "mt-0.5 text-xl font-semibold tabular-nums",
-                      d.overdueCount > 0 ? "text-amber-700 dark:text-amber-400" : "text-foreground",
+                      d.overdueCount > 0 ? "text-warning" : "text-foreground",
                     )}
                   >
                     {d.overdueCount}
@@ -161,8 +257,8 @@ function NeedsAttentionWidget() {
               </div>
 
               {caughtUp ? (
-                <p className="text-sm font-medium text-teal-700 dark:text-teal-400">
-                  All caught up — everyone is moving and every task is done.
+                <p className="text-sm font-medium text-success">
+                  All caught up - everyone is moving and every task is done.
                 </p>
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -232,19 +328,21 @@ export default function DashboardModule({ user }: ModuleProps) {
       : 0;
 
   const sunday = d?.upcomingSunday;
-  // Volunteer team staffing — commented out (Volunteers module disabled)
-  // const volunteerPct =
-  //   sunday && sunday.volunteersNeeded > 0
-  //     ? Math.max(0, Math.min(100, Math.round((sunday.volunteersConfirmed / sunday.volunteersNeeded) * 100)))
-  //     : 0;
-  // const volunteersFullyStaffed = !!sunday && sunday.volunteersConfirmed >= sunday.volunteersNeeded;
+  // Volunteer team staffing (Volunteers module is live again).
+  const volunteerPct =
+    sunday && sunday.volunteersNeeded > 0
+      ? Math.max(0, Math.min(100, Math.round((sunday.volunteersConfirmed / sunday.volunteersNeeded) * 100)))
+      : 0;
+  const volunteersFullyStaffed = !!sunday && sunday.volunteersConfirmed >= sunday.volunteersNeeded;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="This Week"
-        description={`Good to see you, ${user.name.split(" ")[0]} — the week at a glance.`}
+        description={`Good to see you, ${user.name.split(" ")[0]} - the week at a glance.`}
       />
+
+      <SetupChecklist user={user} />
 
       {reportQ.isLoading ? (
         <LoadingBlock label="Pulling this week's numbers…" />
@@ -293,7 +391,7 @@ export default function DashboardModule({ user }: ModuleProps) {
           <p className="text-xs text-muted-foreground">
             <button
               type="button"
-              onClick={() => toast("See Reports → Metric dictionary")}
+              onClick={() => window.dispatchEvent(new CustomEvent("chms:navigate", { detail: "reports" }))}
               className="underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground"
             >
               Definitions in Reports → Metric dictionary.
@@ -342,14 +440,13 @@ export default function DashboardModule({ user }: ModuleProps) {
             >
               <Card>
                 <CardContent className="space-y-4 px-4">
-                  {/* Volunteer team — commented out (Volunteers module disabled) */}
-                  {/* <div className="space-y-1.5">
+                  <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-sm">
                       <span className="font-medium">Volunteer team</span>
                       <span
                         className={cn(
                           "tabular-nums",
-                          volunteersFullyStaffed ? "text-teal-700 dark:text-teal-400" : "text-amber-700 dark:text-amber-400",
+                          volunteersFullyStaffed ? "text-success" : "text-warning",
                         )}
                       >
                         {sunday?.volunteersConfirmed ?? 0} of {sunday?.volunteersNeeded ?? 0} confirmed
@@ -360,11 +457,11 @@ export default function DashboardModule({ user }: ModuleProps) {
                       aria-label={`${sunday?.volunteersConfirmed ?? 0} of ${sunday?.volunteersNeeded ?? 0} volunteers confirmed`}
                     />
                     {!volunteersFullyStaffed ? (
-                      <p className="text-xs text-amber-700 dark:text-amber-400">
-                        Still short — check Volunteers to confirm the gap.
+                      <p className="text-xs text-warning">
+                        Still short - check Volunteers to confirm the gap.
                       </p>
                     ) : null}
-                  </div> */}
+                  </div>
 
                   {sunday && sunday.events.length > 0 ? (
                     <ul className="divide-y border-t">

@@ -9,7 +9,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { useApiQuery, type ModuleProps } from "@/components/app/shared";
+import { PageHeader, useApiQuery, type ModuleProps } from "@/components/app/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -50,17 +50,15 @@ export default function PipelineModule({ user }: ModuleProps) {
   return (
     <div className="space-y-6">
       {/* header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Follow-up Pipeline</h1>
-          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            Every person moving — no one silently lost.
-          </p>
-        </div>
-        <Button onClick={() => void runTick()} disabled={tickBusy} className="h-11 lg:h-9">
-          <Zap className="h-4 w-4" /> {tickBusy ? "Running…" : "Run automation"}
-        </Button>
-      </div>
+      <PageHeader
+        title="Follow-up Pipeline"
+        description="Every person moving — no one silently lost."
+        actions={
+          <Button onClick={() => void runTick()} disabled={tickBusy} className="h-11 lg:h-9">
+            <Zap className="h-4 w-4" /> {tickBusy ? "Running…" : "Run automation"}
+          </Button>
+        }
+      />
 
       {/* attention chips */}
       <div className="grid grid-cols-2 gap-3 sm:max-w-md">
