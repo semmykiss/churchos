@@ -256,7 +256,12 @@ export async function smsActive(orgId: string): Promise<boolean> {
 
 /** Send one email through the configured SMTP server. Returns delivery result. */
 export async function deliverEmail(
-  orgId: string, to: string, subject: string, bodyText: string, bodyHtml?: string | null,
+  orgId: string,
+  to: string,
+  subject: string,
+  bodyText: string,
+  bodyHtml?: string | null,
+  attachments?: { filename: string; content: Buffer }[],
 ): Promise<{ ok: boolean; error?: string }> {
   const active = await emailTransport(orgId);
   if (!active) return { ok: false, error: "not_configured" };
@@ -265,6 +270,7 @@ export async function deliverEmail(
     await transport.sendMail({
       from: cfg.fromName ? `"${cfg.fromName}" <${cfg.fromEmail}>` : cfg.fromEmail,
       to, subject, text: bodyText, html: bodyHtml ?? undefined,
+      attachments: attachments?.length ? attachments : undefined,
     });
     return { ok: true };
   } catch (err: any) {

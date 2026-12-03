@@ -6,8 +6,12 @@
  */
 import { useState } from "react";
 import { cn } from "@/lib/utils";
+import { api } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/types";
-import { Check, CheckCircle2, TrendingDown, TrendingUp } from "lucide-react";
+import { toast } from "sonner";
+import {
+  Check, CheckCircle2, Download, FileSpreadsheet, Mail, Send, TrendingDown, TrendingUp,
+} from "lucide-react";
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
@@ -16,7 +20,13 @@ import {
 } from "@/components/app/shared";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -91,14 +101,52 @@ function MoneyTooltip() {
 import { BoardReportsTab } from "@/components/app/reports/board-reports-tab";
 import { DataHealthTab } from "@/components/app/reports/data-health-tab";
 
+/** Tabs whose data comes from a report service and can therefore be shipped. */
+const EXPORTABLE_TABS = new Set([
+  "attendance", "giving", "groups", "volunteers", "new-people", "data-health",
+]);
+
 export default function ReportsModule({ user }: ModuleProps) {
+  const [tab, setTab] = useState("attendance");
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [emailTo, setEmailTo] = useState("");
+  const [sending, setSending] = useState(false);
+  const exportable = EXPORTABLE_TABS.has(tab);
+
+  function download(format: "xlsx" | "csv") {
+    window.open(`/api/v1/reports/export/${tab}?format=${format}`, "_blank");
+  }
+
+  async function sendReport() {
+    setSending(true);
+    try {
+      await api.post("/reports/deliver", { kind: tab, to: emailTo });
+      toast.success(`Report emailed to ${emailTo}.`);
+      setEmailOpen(false);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not send the report.");
+    } finally {
+      setSending(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Reports"
-        description="Numbers your church can defend — each metric has a published definition."
+        description="Numbers your church can defend - each metric has a published definition."
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" className="h-11 gap-2 lg:h-9" disabled={!exportable} onClick={() => download("xlsx")}>
+              <FileSpreadsheet className="h-4 w-4" aria-hidden /> Export Excel
+            </Button>
+            <Button variant="outline" className="h-11 gap-2 lg:h-9" disabled={!exportable} onClick={() => setEmailOpen(true)}>
+              <Mail className="h-4 w-4" aria-hidden /> Email report
+            </Button>
+          </div>
+        }
       />
-      <Tabs defaultValue="attendance">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex w-full flex-wrap">
           <TabsTrigger value="attendance">Attendance</TabsTrigger>
           <TabsTrigger value="giving">Giving</TabsTrigger>
@@ -118,6 +166,35 @@ export default function ReportsModule({ user }: ModuleProps) {
         <TabsContent value="definitions"><DefinitionsTab /></TabsContent>
         <TabsContent value="board"><BoardReportsTab user={user} /></TabsContent>
       </Tabs>
+
+      <Dialog open={emailOpen} onOpenChange={setEmailOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Email this report</DialogTitle>
+            <DialogDescription>
+              We&apos;ll attach the current report as an Excel workbook. Recipients need no ChurchOS sign-in.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="report-to">Recipient email</Label>
+            <Input
+              id="report-to"
+              type="email"
+              value={emailTo}
+              onChange={(e) => setEmailTo(e.target.value)}
+              placeholder="board@example.com"
+              autoFocus
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEmailOpen(false)}>Cancel</Button>
+            <Button type="button" disabled={sending || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTo)} onClick={() => void sendReport()}>
+              {sending ? <Download className="h-4 w-4 animate-spin" aria-hidden /> : <Send className="h-4 w-4" aria-hidden />}
+              {sending ? "Sending…" : "Send report"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
