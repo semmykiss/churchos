@@ -66,6 +66,40 @@ export function getProviderConfig(): ProviderConfig {
     };
     return cachedConfig;
   }
+
+  // Zero-config fast free providers: drop ONE key in .env and Shepherd uses it.
+  // These are OpenAI-compatible, so the rest of the adapter is unchanged.
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (groqKey) {
+    cachedConfig = {
+      source: "env",
+      baseUrl: "https://api.groq.com/openai/v1",
+      apiKey: groqKey,
+      model: process.env.SHEPHERD_AI_MODEL?.trim() || "llama-3.3-70b-versatile",
+    };
+    return cachedConfig;
+  }
+  const geminiKey = (process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY)?.trim();
+  if (geminiKey) {
+    cachedConfig = {
+      source: "env",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+      apiKey: geminiKey,
+      model: process.env.SHEPHERD_AI_MODEL?.trim() || "gemini-2.5-flash",
+    };
+    return cachedConfig;
+  }
+  const openrouterKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (openrouterKey) {
+    cachedConfig = {
+      source: "env",
+      baseUrl: "https://openrouter.ai/api/v1",
+      apiKey: openrouterKey,
+      model: process.env.SHEPHERD_AI_MODEL?.trim() || "meta-llama/llama-3.3-70b-instruct:free",
+    };
+    return cachedConfig;
+  }
+
   const file = readZaiConfigFile();
   if (file) {
     cachedConfig = { source: "z-ai-config", ...file, model: process.env.SHEPHERD_AI_MODEL?.trim() || undefined };
@@ -73,6 +107,29 @@ export function getProviderConfig(): ProviderConfig {
   }
   cachedConfig = { source: "none" };
   return cachedConfig;
+}
+
+/**
+ * GLM models think by default on Z.ai, adding seconds before the first token.
+ * Shepherd's prompts already do the reasoning, so disable thinking when the
+ * endpoint is Z.ai. Unknown fields are only sent for that provider — Groq and
+ * Gemini reject them.
+ */
+function isZai(cfg: ProviderConfig): boolean {
+  return /z\.ai/i.test(cfg.baseUrl ?? "");
+}
+
+function zaiSpeedExtras(cfg: ProviderConfig): Record<string, unknown> {
+  return isZai(cfg) ? { thinking: { type: "disabled" } } : {};
+}
+
+/**
+ * Optional faster model for the tool-routing call. On Groq, the 8B model is
+ * ~10x faster for strict-JSON selection while the main model writes the answer.
+ * Falls back to the configured model when unset.
+ */
+export function fastModelFor(cfg: ProviderConfig): string {
+  return process.env.SHEPHERD_AI_FAST_MODEL?.trim() || cfg.model || "gpt-4o-mini";
 }
 
 /** Admin diagnostics — describes WHICH source is live, never the key. */
@@ -109,7 +166,7 @@ let lastErrorLabel = "";
 async function openAiCompatibleComplete(
   cfg: ProviderConfig,
   messages: LlmMessage[],
-  opts?: { temperature?: number },
+  opts?: { temperature?: number; model?: string },
 ): Promise<string> {
   const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
     method: "POST",
@@ -118,9 +175,10 @@ async function openAiCompatibleComplete(
       authorization: `Bearer ${cfg.apiKey}`,
     },
     body: JSON.stringify({
-      model: cfg.model ?? "gpt-4o-mini",
+      model: opts?.model ?? cfg.model ?? "gpt-4o-mini",
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
       ...(opts?.temperature !== undefined ? { temperature: opts.temperature } : {}),
+      ...zaiSpeedExtras(cfg),
     }),
     signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
   });
@@ -140,7 +198,7 @@ async function openAiCompatibleComplete(
  */
 export async function llmStream(
   messages: LlmMessage[],
-  opts: { temperature?: number; onDelta: (text: string) => void },
+  opts: { temperature?: number; model?: string; onDelta: (text: string) => void },
 ): Promise<string> {
   const cfg = getProviderConfig();
   if (cfg.source === "none") {
@@ -153,6 +211,7 @@ export async function llmStream(
     const wire = messages.map((m) => ({ role: m.role, content: m.content }));
     for (let attempt = 1; attempt <= 2; attempt++) {
       let received = 0;
+      let acc = "";
       try {
         const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
           method: "POST",
@@ -161,10 +220,11 @@ export async function llmStream(
             authorization: `Bearer ${cfg.apiKey}`,
           },
           body: JSON.stringify({
-            model: cfg.model ?? "gpt-4o-mini",
+            model: opts.model ?? cfg.model ?? "gpt-4o-mini",
             messages: wire,
             stream: true,
             ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+            ...zaiSpeedExtras(cfg),
           }),
           signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
         });
@@ -194,6 +254,7 @@ export async function llmStream(
               const delta = chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content ?? "";
               if (delta) {
                 received += delta.length;
+                acc += delta;
                 opts.onDelta(delta);
               }
             } catch {
@@ -201,7 +262,7 @@ export async function llmStream(
             }
           }
         }
-        if (received > 0) return "";
+        if (received > 0) return acc;
         lastErrorLabel = "Empty LLM stream";
       } catch (err) {
         lastErrorLabel = err instanceof Error ? err.message : "LLM stream failed";
@@ -220,7 +281,7 @@ export async function llmStream(
   return text;
 }
 
-export async function llmComplete(messages: LlmMessage[], opts?: { temperature?: number }): Promise<string> {
+export async function llmComplete(messages: LlmMessage[], opts?: { temperature?: number; model?: string }): Promise<string> {
   const cfg = getProviderConfig();
   if (cfg.source === "none") {
     throw new Error(

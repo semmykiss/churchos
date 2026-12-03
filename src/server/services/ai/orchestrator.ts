@@ -4,7 +4,7 @@ import { ApiError, badRequest, forbidden, notFound } from "@/server/http";
 import { aiSettingsFor, buildPersonaPrompt, buildToolSelectionPrompt } from "@/server/services/ai/persona";
 import { filterToolsFor, toolCatalogLines, executeTool, suggestedPromptsFor, toolInfosFor, stripToolMarkers } from "@/server/services/ai/tools";
 import { classifyCrisis, escalateCrisis } from "@/server/services/ai/crisis";
-import { llmComplete, llmStream, extractJson, providerHealth, type LlmMessage } from "@/server/services/ai/provider";
+import { llmComplete, llmStream, extractJson, providerHealth, getProviderConfig, fastModelFor, type LlmMessage } from "@/server/services/ai/provider";
 
 /**
  * Shepherd AI — orchestrator (backend only). The two-call loop:
@@ -25,6 +25,17 @@ const HISTORY_WINDOW = 16; // recent messages kept verbatim in the LLM context
 const SUMMARIZE_THRESHOLD = 8; // compact older turns once this many fall out of the window
 const MAX_TOOL_CALLS_PER_TURN = 4;
 const MAX_USER_MSG_CHARS = 4000;
+
+/**
+ * Pure greetings/acknowledgements never need live church data. Skipping the
+ * tool-routing call for them removes a whole serial LLM round-trip — the
+ * single biggest latency win on slower free providers.
+ */
+function isSmallTalk(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (!t || t.length > 80) return false;
+  return /^(hi|hey|hello|good (morning|afternoon|evening)|thanks|thank you|thank u|cheers|ok|okay|cool|great|nice|got it|sounds good|see you|bye|goodbye|welcome)[.!?,\s]*$/.test(t);
+}
 
 /** Reply shown when the LLM is unreachable. Kept as a constant so the UI and
  *  the narrative-history filter agree on the exact string (error replies must
@@ -269,7 +280,7 @@ export async function runTurn({ user, conversationId, content, ip, userAgent, em
   const tools = filterToolsFor(user);
   const catalog = toolCatalogLines(tools);
   let toolCalls: { tool: string; arguments: Record<string, unknown> }[] = [];
-  if (tools.length) {
+  if (tools.length && !isSmallTalk(text)) {
     try {
       const selectionMessages: LlmMessage[] = [
         {
@@ -279,11 +290,11 @@ export async function runTurn({ user, conversationId, content, ip, userAgent, em
             "\n\nAvailable tools:\n" +
             (catalog.length ? catalog.map((l) => `  • ${l}`).join("\n") : "  (none available)") +
             "\n\nConversation so far:\n" +
-            history.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, 400)}`).join("\n"),
+            history.slice(-6).map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, 200)}`).join("\n"),
         },
         { role: "user", content: text },
       ];
-      const raw = await llmComplete(selectionMessages, { temperature: 0 });
+      const raw = await llmComplete(selectionMessages, { temperature: 0, model: fastModelFor(getProviderConfig()) });
       const parsed = extractJson(raw);
       const calls = (parsed?.tool_calls as unknown) ?? [];
       if (Array.isArray(calls)) {
