@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { CalendarOff, Plus, Trash2, PauseCircle, PlayCircle } from "lucide-react";
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong.");
@@ -68,13 +68,19 @@ function AvailabilityBody({ data, queryClient }: { data: MyServingResp; queryCli
   const paused = data.config?.status === "paused";
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <CalendarOff className="h-4 w-4 text-muted-foreground" aria-hidden /> My serving availability
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <Card className="gap-0 overflow-hidden rounded-xl border-border/70 bg-surface py-0 shadow-xs">
+      <div className="flex items-start justify-between gap-3 border-b border-border/70 px-5 py-4">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-surface-sunken text-ink-muted">
+            <CalendarOff className="h-4 w-4" aria-hidden />
+          </span>
+          <div className="min-w-0">
+            <h3 className="font-display text-[15px] font-semibold leading-tight tracking-[-0.01em] text-ink">My serving availability</h3>
+            <p className="mt-0.5 text-xs leading-snug text-ink-muted">Set your limits, roles, and dates away — the rota respects them.</p>
+          </div>
+        </div>
+      </div>
+      <CardContent className="space-y-4 px-5 py-4">
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-28">
             <Label htmlFor="my-max" className="text-xs">Max / month</Label>
