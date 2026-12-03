@@ -30,6 +30,7 @@ import {
   EmptyState, ErrorBlock, LoadingBlock, PageHeader, Section, StatCard, StatusBadge, useApiQuery, type ModuleProps,
 } from "@/components/app/shared";
 import { BackupTab } from "@/components/app/admin/backup-tab";
+import { DeveloperTab } from "@/components/app/admin/developer-tab";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -196,6 +197,7 @@ export default function AdminModule({ user }: ModuleProps) {
           <TabsTrigger value="import">Import</TabsTrigger>
           <TabsTrigger value="integrations">Integrations</TabsTrigger>
           <TabsTrigger value="backup">Data &amp; backup</TabsTrigger>
+          <TabsTrigger value="developers">Developers</TabsTrigger>
           <TabsTrigger value="settings">Settings</TabsTrigger>
         </TabsList>
         <TabsContent value="roles"><AccessTab onManageUsers={() => setTab("users")} /></TabsContent>
@@ -204,6 +206,7 @@ export default function AdminModule({ user }: ModuleProps) {
         <TabsContent value="import"><ImportTab /></TabsContent>
         <TabsContent value="integrations"><IntegrationsTab isOwner={isOwner} /></TabsContent>
         <TabsContent value="backup"><BackupTab user={user} /></TabsContent>
+        <TabsContent value="developers"><DeveloperTab /></TabsContent>
         <TabsContent value="settings"><SettingsTab isOwner={isOwner} /></TabsContent>
       </Tabs>
     </div>

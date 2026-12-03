@@ -1,5 +1,6 @@
 import { db } from "@/server/db";
 import { audit, j } from "@/server/audit";
+import { emitEvent } from "@/server/services/api-platform";
 import { ApiError, badRequest, notFound, forbidden, conflict } from "@/server/http";
 import { can, type SessionUser } from "@/server/permissions";
 import {
@@ -730,6 +731,10 @@ export async function createPerson(user: SessionUser, input: CreatePersonInput, 
       customFields: Object.keys(customValues).length, consents: consentEntries.length, birthdateYearKnown,
     },
     ip: meta.ip, userAgent: meta.userAgent,
+  });
+  emitEvent(user.orgId, "person.created", {
+    id: person.id, firstName: person.firstName, lastName: person.lastName,
+    lifecycleStage: person.lifecycleStage, createdAt: person.createdAt.toISOString(),
   });
   return { duplicates: null, created: { id: person.id, name: `${person.firstName} ${person.lastName}` } };
 }

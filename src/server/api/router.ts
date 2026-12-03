@@ -258,6 +258,7 @@ function registerModules(): Promise<void> {
       const { registerEventRoutes } = await import("@/server/api/routes/events");
       const { registerCalendarRoutes, registerUnifiedCalendarRoutes } = await import("@/server/api/routes/calendar");
       const { registerWorkflowBuilderRoutes } = await import("@/server/api/routes/workflow-builder");
+      const { registerApiPlatformRoutes } = await import("@/server/api/routes/api-platform");
       const { registerAssetRoutes } = await import("@/server/api/routes/assets");
       const { registerGivingRoutes } = await import("@/server/api/routes/giving");
       const { registerAccountingRoutes } = await import("@/server/api/routes/accounting");
@@ -319,6 +320,7 @@ function registerModules(): Promise<void> {
       registerCampaignRoutes();
       registerUnifiedCalendarRoutes();
       registerWorkflowBuilderRoutes();
+      registerApiPlatformRoutes();
       registerPipelineRoutes();
       registerAiBeyondRoutes();
       registerPublicFormRoutes();

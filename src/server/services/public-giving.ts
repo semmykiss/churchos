@@ -7,6 +7,7 @@ import type { SessionUser } from "@/server/permissions";
 import { checkRate } from "@/server/services/documents/rate-limit";
 import { stripeEnabled } from "@/server/services/stripe-provider";
 import { assertOnlineGivingAllowed } from "@/server/services/tenant/onboarding";
+import { emitEvent } from "@/server/services/api-platform";
 
 /**
  * Public hosted giving (no session) — the /g/<slug> page.
@@ -199,9 +200,13 @@ export async function submitPublicGift(
     userAgent: meta.userAgent,
   });
 
+  emitEvent(org.id, "donation.created", {
+    id: donation.id, amountCents: amount, fundId: fund.id, method, status: "pending",
+    receivedOn: donation.receivedOn.toISOString(), source: "hosted_page",
+  });
   return {
     ok: true as const,
     donationId: donation.id,
-    message: "Thank you — your gift has been recorded. A receipt can be requested from the church office.",
+    message: "Thank you - your gift has been recorded. A receipt can be requested from the church office.",
   };
 }

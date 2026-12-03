@@ -7,6 +7,7 @@ import { db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { badRequest, notFound } from "@/server/http";
 import { checkRate } from "@/server/services/documents/rate-limit";
+import { emitEvent } from "@/server/services/api-platform";
 import type { SessionUser } from "@/server/permissions";
 import type { Meta } from "./events";
 
@@ -1309,6 +1310,10 @@ export async function publicRegister(
     userAgent: meta?.userAgent,
   });
 
+  emitEvent(orgId, "event.registration.created", {
+    id: reg.id, eventId, guestName, quantity: reg.quantity,
+    status: reg.status, source: "public",
+  });
   return {
     ok: true as const,
     registrationId: reg.id,

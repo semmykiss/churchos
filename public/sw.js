@@ -6,7 +6,7 @@
  * are restored per-user by the React Query cache in offline-cache.tsx instead.
  */
 
-const VERSION = "chms-shell-v3";
+const VERSION = "chms-shell-v4";
 const SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -50,15 +50,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  event.respondWith(
-    caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-      if (res.ok) {
-        const copy = res.clone();
-        caches.open(VERSION).then((c) => c.put(req, copy)).catch(() => undefined);
-      }
-      return res;
-    }))
-  );
+  // JS/CSS chunks are intentionally NOT cached: dev chunk URLs can be reused
+  // with new content, and a cache-first policy would serve a stale UI forever.
+  // Production bundlers use hashed filenames and the browser cache handles them.
+  event.respondWith(fetch(req));
 });
 
 const APP_NAME = "ChurchOS";

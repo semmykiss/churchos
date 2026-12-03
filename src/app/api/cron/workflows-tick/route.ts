@@ -1,4 +1,5 @@
 import { runDueWorkflows } from "@/server/services/workflow-builder";
+import { processWebhookRetries } from "@/server/services/api-platform";
 
 /**
  * Cron seam for the workflow builder: call this URL from Vercel Cron, a
@@ -12,6 +13,9 @@ export async function GET(req: Request) {
   if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
     return new Response("Unauthorized", { status: 401 });
   }
-  const result = await runDueWorkflows();
-  return Response.json({ ok: true, ...result });
+  const [workflows, webhooks] = await Promise.all([
+    runDueWorkflows(),
+    processWebhookRetries(),
+  ]);
+  return Response.json({ ok: true, ...workflows, webhookRetries: webhooks });
 }
