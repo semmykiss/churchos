@@ -1,7 +1,7 @@
 import { getSessionUser } from "@/server/auth";
 import { can } from "@/server/permissions";
 import { jsonOk, ApiError } from "@/server/http";
-import { addVersionFromUpload, createFromUpload } from "@/server/services/documents";
+import { addVersionFromUpload, createFromUpload, uploadOrgLogo } from "@/server/services/documents";
 import type { DocumentMetaInput } from "@/features/documents/schemas";
 
 /**
@@ -46,7 +46,7 @@ export async function POST(req: Request): Promise<Response> {
     if (!(file instanceof File) || typeof metaRaw !== "string") {
       return jsonOk({ error: "bad_request", message: "Expected multipart fields: file, meta." }, { status: 400 });
     }
-    let meta: DocumentMetaInput & { documentId?: string; changelog?: string };
+    let meta: DocumentMetaInput & { documentId?: string; changelog?: string; purpose?: string };
     try {
       meta = JSON.parse(metaRaw);
     } catch {
@@ -60,6 +60,12 @@ export async function POST(req: Request): Promise<Response> {
     const declaredMime = file.type || "application/octet-stream";
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
     const auditMeta = { ip, userAgent: req.headers.get("user-agent") };
+
+    if (meta.purpose === "logo") {
+      // Church-branding asset, not a DMS document — never appears in Documents.
+      const logo = await uploadOrgLogo(user, { buffer, fileName: file.name, mimeType: declaredMime }, auditMeta);
+      return jsonOk(logo);
+    }
 
     if (meta.documentId) {
       // new version of an existing document

@@ -25,7 +25,7 @@ import {
   MessageSquare, Plus, Pencil, Copy, ScanLine, Send, Settings, Sparkles, Trash2, RotateCcw, Save,
   ShieldCheck, Upload, UserPlus, Users as UsersIcon, UsersRound, UserRound, Workflow,
 } from "lucide-react";
-import { uploadDocumentFile } from "@/features/documents/api/documents";
+import { uploadOrgLogoFile } from "@/features/documents/api/documents";
 import {
   EmptyState, ErrorBlock, LoadingBlock, PageHeader, Section, StatCard, StatusBadge, useApiQuery, type ModuleProps,
 } from "@/components/app/shared";
@@ -1760,7 +1760,6 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
   const [logoStorageKey, setLogoStorageKey] = useState<string | null>(null);
   const logoStorageKeyRef = useRef<string | null>(null);
   logoStorageKeyRef.current = logoStorageKey;
-
   useEffect(() => {
     const o = q.data?.org;
     if (o) {
@@ -1783,7 +1782,6 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
 
   const logoDraftRef = useRef(logoDraft);
   logoDraftRef.current = logoDraft;
-  const [logoFile, setLogoFile] = useState<File | null>(null);
 
   const saveProfileMut = useMutation({
     mutationFn: () => api.put("/admin/settings", {
@@ -1804,6 +1802,7 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
       setSavingProfile(false);
       queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
       queryClient.invalidateQueries({ queryKey: ["admin"] });
+      window.dispatchEvent(new CustomEvent("chms:branding:refresh"));
       refreshSession();
     },
     onError: (err) => {
@@ -1815,28 +1814,23 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
   async function onLogoFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setLogoFile(file);
+    setSavingProfile(true);
     try {
-      const handle = uploadDocumentFile(file, {
-        title: "Church logo",
-        description: "",
-        category: "resource",
-        accessLevel: "public",
-        tags: [],
-      });
-      const doc = await handle.promise;
-      setLogoStorageKey(doc.storageKey ?? null);
-      setLogoDraft(doc.downloadUrl ?? "");
-      logoDraftRef.current = doc.downloadUrl ?? "";
-      setSavingProfile(true);
-      try {
-        await saveProfileMut.mutateAsync();
-      } finally {
-        setSavingProfile(false);
-      }
+      const logo = await uploadOrgLogoFile(file);
+      setLogoStorageKey(logo.storageKey);
+      logoStorageKeyRef.current = logo.storageKey;
+      setLogoDraft(logo.logoUrl);
+      logoDraftRef.current = logo.logoUrl;
+      toast.success("Church logo updated.");
+      queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+      queryClient.invalidateQueries({ queryKey: ["admin"] });
+      window.dispatchEvent(new CustomEvent("chms:branding:refresh"));
+      refreshSession();
     } catch (err) {
       toast.error(errMsg(err));
+    } finally {
       setSavingProfile(false);
+      e.target.value = ""; // allow re-selecting the same file
     }
   }
 
@@ -1928,6 +1922,7 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
                       setLogoDraft("");
                       logoDraftRef.current = "";
                       setLogoStorageKey(null);
+                      logoStorageKeyRef.current = null;
                       saveProfileMut.mutate();
                     }}
                   >

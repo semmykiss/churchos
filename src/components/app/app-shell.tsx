@@ -69,24 +69,29 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
     return () => window.removeEventListener("chms:navigate", onNav);
   }, [mods, onNavigate]);
 
-  // Church logo for the brand block — signed file URLs expire, so refresh
-  // periodically while the workspace stays open.
+  // Church logo for the brand block — the stable branding URL is refreshed
+  // periodically and immediately when a new logo is uploaded/removed.
   useEffect(() => {
     let stopped = false;
-    const load = () => {
+    const load = (fresh = false) => {
       api
         .get<{ found: boolean; logoUrl?: string | null }>("/branding/current")
         .then((res) => {
-          if (!stopped && res.found) setOrgLogoUrl(res.logoUrl ?? null);
+          if (stopped || !res.found) return;
+          const url = res.logoUrl ?? null;
+          setOrgLogoUrl(url && fresh ? `${url}${url.includes("?") ? "&" : "?"}v=${Date.now()}` : url);
         })
         .catch(() => {
           /* keep the placeholder mark */
         });
     };
+    const onRefresh = () => load(true);
     load();
+    window.addEventListener("chms:branding:refresh", onRefresh);
     const timer = window.setInterval(load, 4 * 60 * 1000);
     return () => {
       stopped = true;
+      window.removeEventListener("chms:branding:refresh", onRefresh);
       window.clearInterval(timer);
     };
   }, []);

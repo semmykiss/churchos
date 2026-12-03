@@ -3,6 +3,7 @@ import { audit, j } from "@/server/audit";
 import { badRequest, notFound, forbidden } from "@/server/http";
 import { PERMISSIONS, can, type SessionUser } from "@/server/permissions";
 import { resolveOrgLogoUrl } from "@/server/services/documents";
+import { storage } from "@/server/services/documents/storage";
 
 /**
  * Admin service (backend only — no HTTP, no React).
@@ -154,7 +155,7 @@ export async function updateSettings(user: SessionUser, body: any, meta: { ip?: 
   if (!user.roleKeys.includes("owner")) throw forbidden("Only owners can change organization settings.");
   const org = await db.organization.findUnique({ where: { id: user.orgId } });
   if (!org) throw notFound("Organization not found.");
-  const beforeSettings = j(org.settings, {});
+  const beforeSettings = j<Record<string, unknown>>(org.settings, {});
 
   const orgData: any = {};
   for (const k of ["name", "timezone", "currency", "plan"] as const) {
@@ -171,14 +172,17 @@ export async function updateSettings(user: SessionUser, body: any, meta: { ip?: 
   const foundedYearRaw = body?.foundedYear === undefined || body?.foundedYear === null ? null : Number(body.foundedYear);
   const foundedYear = Number.isFinite(foundedYearRaw) ? foundedYearRaw : null;
 
-  const hasOrgProfile = [legalName, denomination, foundedYear, headPastorName, headPastorPhone, headPastorEmail].some((v) => v !== null && v !== undefined);
+  // Apply each profile field only when the request actually carries it, so a
+  // settings-only save (e.g. the logo upload) never blanks the church profile.
+  const hasOrgProfile = ["legalName", "denomination", "foundedYear", "headPastorName", "headPastorPhone", "headPastorEmail"]
+    .some((k) => body?.[k] !== undefined);
   if (hasOrgProfile) {
-    orgData.registeredLegalName = legalName || null;
-    orgData.denomination = denomination || null;
-    orgData.foundedOn = foundedYear ? new Date(Date.UTC(foundedYear, 0, 1)) : null;
-    orgData.headPastorName = headPastorName || null;
-    orgData.headPastorPhone = headPastorPhone || null;
-    orgData.headPastorEmail = headPastorEmail || null;
+    if (body?.legalName !== undefined) orgData.registeredLegalName = legalName || null;
+    if (body?.denomination !== undefined) orgData.denomination = denomination || null;
+    if (body?.foundedYear !== undefined) orgData.foundedOn = foundedYear ? new Date(Date.UTC(foundedYear, 0, 1)) : null;
+    if (body?.headPastorName !== undefined) orgData.headPastorName = headPastorName || null;
+    if (body?.headPastorPhone !== undefined) orgData.headPastorPhone = headPastorPhone || null;
+    if (body?.headPastorEmail !== undefined) orgData.headPastorEmail = headPastorEmail || null;
   }
 
   let mergedSettings = beforeSettings;
@@ -195,6 +199,19 @@ export async function updateSettings(user: SessionUser, body: any, meta: { ip?: 
   if (!Object.keys(nextOrgData).length && !mergedChanged) throw badRequest("Nothing to update.");
 
   const updated = await db.organization.update({ where: { id: org.id }, data: nextOrgData });
+
+  // A replaced/removed uploaded logo leaves an orphaned asset behind; delete it
+  // unless it is still a live DMS version (legacy uploads were documents).
+  const oldLogoKey = typeof beforeSettings.logoStorageKey === "string" ? beforeSettings.logoStorageKey.trim() : "";
+  const nextLogoKey = typeof mergedSettings.logoStorageKey === "string" ? mergedSettings.logoStorageKey.trim() : "";
+  if (oldLogoKey && oldLogoKey !== nextLogoKey) {
+    const stillReferenced = await db.documentVersion.findFirst({
+      where: { orgId: user.orgId, storageKey: oldLogoKey },
+      select: { id: true },
+    });
+    if (!stillReferenced) await storage.remove(oldLogoKey).catch(() => {});
+  }
+
   await audit({
     orgId: user.orgId, actor: user, action: "settings.update", entityType: "organization", entityId: org.id,
     before: { name: org.name, legalName: org.registeredLegalName, denomination: org.denomination, settings: beforeSettings },

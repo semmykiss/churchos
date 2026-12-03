@@ -263,6 +263,28 @@ export function uploadDocumentFile(
   };
 }
 
+export async function uploadOrgLogoFile(file: File): Promise<{ logoUrl: string; storageKey: string }> {
+  const form = new FormData();
+  form.set("file", file);
+  form.set("meta", JSON.stringify({ purpose: "logo" }));
+  const res = await fetch("/api/v1/documents-upload", {
+    method: "POST",
+    body: form,
+    credentials: "same-origin",
+  });
+  const data = (await res.json().catch(() => null)) as
+    | ({ logoUrl?: string; storageKey?: string; error?: string; message?: string })
+    | null;
+  if (!res.ok || !data || data.error || !data.storageKey) {
+    throw new ApiError(
+      res.status || 0,
+      data?.error ?? "upload_failed",
+      data?.message ?? `Upload failed (${res.status}).`,
+    );
+  }
+  return { logoUrl: data.logoUrl ?? "", storageKey: data.storageKey };
+}
+
 // ── CSV / binary downloads (fetch → blob → anchor; never loads in-app state) ─
 
 export async function downloadBinary(path: string): Promise<void> {

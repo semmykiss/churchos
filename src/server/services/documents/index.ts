@@ -235,14 +235,11 @@ export async function resolveOrgLogoUrl(orgId: string, settings: string | Record
   }
   const storageKey = typeof s.logoStorageKey === "string" ? s.logoStorageKey.trim() : "";
   if (storageKey) {
-    const version = await db.documentVersion.findFirst({
-      where: { orgId, storageKey, document: { deletedAt: null } },
-      orderBy: { version: "desc" },
-      select: { id: true },
-    });
     // Stable public endpoint: the logo is used on guest pages, login screens
     // and the workspace shell, where no session (or a stale signed URL) exists.
-    if (version) return `/api/v1/branding/logo/${orgId}`;
+    // It is served straight from storage, so the asset no longer has to live in
+    // the DMS as a "document" row.
+    return `/api/v1/branding/logo/${orgId}`;
   }
   const logoUrl = typeof s.logoUrl === "string" ? s.logoUrl.trim() : "";
   return logoUrl || null;
@@ -265,29 +262,33 @@ export async function serveOrgLogo(orgId: string): Promise<Response> {
 
   const storageKey = typeof s.logoStorageKey === "string" ? s.logoStorageKey.trim() : "";
   if (storageKey) {
-    const version = await db.documentVersion.findFirst({
-      where: { orgId, storageKey, document: { deletedAt: null } },
-      orderBy: { version: "desc" },
-      select: { storageKey: true, mimeType: true },
-    });
-    if (version) {
-      const buffer = await storage.get(version.storageKey).catch(() => null);
-      if (buffer) {
-        return new Response(new Uint8Array(buffer), {
-          headers: {
-            "content-type": version.mimeType || "image/png",
-            "content-length": String(buffer.length),
-            "cache-control": "public, max-age=300",
-            "x-content-type-options": "nosniff",
-          },
+    const buffer = await storage.get(storageKey).catch(() => null);
+    if (buffer) {
+      // Older uploads only recorded the DMS version, not the mime type, so fall
+      // back to the version row (or PNG) for the content type.
+      let mime = typeof s.logoMimeType === "string" ? s.logoMimeType.trim() : "";
+      if (!mime) {
+        const version = await db.documentVersion.findFirst({
+          where: { orgId, storageKey },
+          orderBy: { version: "desc" },
+          select: { mimeType: true },
         });
+        mime = version?.mimeType ?? "image/png";
       }
+      return new Response(new Uint8Array(buffer), {
+        headers: {
+          "content-type": mime || "image/png",
+          "content-length": String(buffer.length),
+          "cache-control": "public, max-age=60, must-revalidate",
+          "x-content-type-options": "nosniff",
+        },
+      });
     }
   }
 
   const external = typeof s.logoUrl === "string" ? s.logoUrl.trim() : "";
   if (external) {
-    return new Response(null, { status: 302, headers: { location: external, "cache-control": "public, max-age=300" } });
+    return new Response(null, { status: 302, headers: { location: external, "cache-control": "public, max-age=60, must-revalidate" } });
   }
   throw notFound("No logo is configured for this church.");
 }
@@ -783,6 +784,53 @@ export async function createFromUpload(
 
   const created = (await serializeDocs(user, [doc]))[0];
   return { ...created, downloadUrl: signedFileUrl(version.id).url, storageKey };
+}
+
+/**
+ * Upload the church logo as a branded asset — deliberately NOT a DMS document.
+ * Reuses the DMS validation pipeline (type allowlist, magic-byte sniff, scan,
+ * quota) but stores the bytes as an org branding asset and points settings at
+ * its opaque storage key, so the file never pollutes the Documents module.
+ */
+export async function uploadOrgLogo(
+  user: SessionUser,
+  file: UploadFile,
+  meta: Meta,
+): Promise<{ logoUrl: string; storageKey: string }> {
+  if (!user.roleKeys.includes("owner")) throw forbidden("Only owners can change the church logo.");
+  const { scanStatus } = await validateUpload(user, file);
+  if (scanStatus === "infected") throw badRequest("The file failed the security scan.");
+  await assertStorageQuota(user.orgId, file.buffer.length);
+
+  const fileName = cleanFileName(file.fileName);
+  const storageKey = documentStorageKey(user.orgId, extOf(fileName));
+  await storage.put(storageKey, file.buffer, file.mimeType);
+
+  const org = await db.organization.findUnique({ where: { id: user.orgId }, select: { settings: true } });
+  if (!org) throw notFound("Organization not found.");
+  const before = jParse<Record<string, unknown>>(org.settings, {});
+  const previousKey = typeof before.logoStorageKey === "string" ? before.logoStorageKey.trim() : "";
+  const next = { ...before, logoStorageKey: storageKey, logoMimeType: file.mimeType, logoUrl: null };
+  await db.organization.update({ where: { id: user.orgId }, data: { settings: JSON.stringify(next) } });
+
+  // Drop the superseded asset, unless it is still a live DMS version (legacy
+  // logo uploads were created as documents and their bytes must be preserved).
+  if (previousKey && previousKey !== storageKey) {
+    const stillReferenced = await db.documentVersion.findFirst({
+      where: { orgId: user.orgId, storageKey: previousKey },
+      select: { id: true },
+    });
+    if (!stillReferenced) await storage.remove(previousKey).catch(() => {});
+  }
+
+  await audit({
+    orgId: user.orgId, actor: user, action: "settings.logo.update", entityType: "organization", entityId: user.orgId,
+    before: { logoStorageKey: previousKey || null },
+    after: { logoStorageKey: storageKey, mimeType: file.mimeType, bytes: file.buffer.length },
+    ip: meta.ip, userAgent: meta.userAgent,
+  });
+
+  return { logoUrl: `/api/v1/branding/logo/${user.orgId}`, storageKey };
 }
 
 export async function addVersionFromUpload(
