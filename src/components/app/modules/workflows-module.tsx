@@ -1,13 +1,13 @@
 "use client";
 
 /**
- * Workflows — five opinionated templates, no builder.
+ * Workflows - five opinionated templates plus a custom automation builder.
  * Activate/deactivate, dry-run against a real person, and a run log.
  */
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, qs } from "@/lib/api";
-import { fmtDateTime, type WorkflowRunDTO, type PersonListItem, type Paged } from "@/lib/types";
+import { canDo, fmtDateTime, type WorkflowRunDTO, type PersonListItem, type Paged } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { WorkflowBuilderTab } from "@/components/app/modules/workflow-builder-tab";
 
 // ── local shapes ─────────────────────────────────────────────────────────────
 interface WorkflowDTO {
@@ -94,7 +95,8 @@ function PersonPicker({ onPick, picked }: {
 }
 
 // ── module ───────────────────────────────────────────────────────────────────
-export default function WorkflowsModule({ user: _user }: ModuleProps) {
+export default function WorkflowsModule({ user }: ModuleProps) {
+  const canManage = canDo(user, "workflows.manage");
   const wfQ = useApiQuery<{ items: WorkflowDTO[] }>(["workflows"], "/workflows");
   const runsQ = useApiQuery<{ items: WorkflowRunDTO[] }>(["workflows", "runs"], `/workflow-runs${qs({ limit: 50 })}`);
 
@@ -107,8 +109,10 @@ export default function WorkflowsModule({ user: _user }: ModuleProps) {
     <div className="space-y-6">
       <PageHeader
         title="Workflows"
-        description="Five opinionated follow-up automations. No builder — turn them on, test them, and watch the run log."
+        description="Five ready-made follow-up automations plus a builder for your own triggers, conditions and delayed steps."
       />
+
+      {canManage ? <WorkflowBuilderTab /> : null}
 
       {wfQ.isLoading ? <LoadingBlock label="Loading workflows…" />
         : wfQ.error ? <ErrorBlock error={wfQ.error} />
