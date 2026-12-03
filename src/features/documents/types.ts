@@ -47,6 +47,10 @@ export interface DocumentDTO {
   lockedAt: string | null;
   viewCount: number;
   downloadCount: number;
+  /** Short-lived signed download URL for the current version (server-computed). */
+  downloadUrl?: string;
+  /** Storage key of the uploaded file (opaque `documents/{orgId}/{rand}.{ext}`) — durable logo ref. */
+  storageKey?: string;
   approvedByName: string | null;
   approvedAt: string | null;
   workflowNote: string | null;

@@ -2,6 +2,7 @@ import { db } from "@/server/db";
 import { audit, j } from "@/server/audit";
 import { badRequest, notFound, forbidden } from "@/server/http";
 import { PERMISSIONS, can, type SessionUser } from "@/server/permissions";
+import { resolveOrgLogoUrl } from "@/server/services/documents";
 
 /**
  * Admin service (backend only — no HTTP, no React).
@@ -122,8 +123,9 @@ export async function getSettings(user: SessionUser) {
     where: { orgId: org.id },
     orderBy: [{ isPrimary: "desc" }, { name: "asc" }],
   });
-  const settings = j<{ monthlyBudgetCents?: number; quietHours?: unknown; logoUrl?: string | null }>(org.settings, { logoUrl: null });
-  const logoUrl = typeof settings?.logoUrl === "string" ? settings.logoUrl : null;
+  const settings = j<Record<string, any>>(org.settings, {});
+  const logoUrl = await resolveOrgLogoUrl(org.id, org.settings);
+  const logoStorageKey = typeof settings?.logoStorageKey === "string" ? settings.logoStorageKey : null;
   return {
     org: {
       name: org.name,
@@ -143,6 +145,7 @@ export async function getSettings(user: SessionUser) {
       monthlyBudgetCents: settings?.monthlyBudgetCents ?? null,
       quietHours: settings?.quietHours ?? null,
       logoUrl,
+      logoStorageKey,
     },
   };
 }
@@ -181,11 +184,17 @@ export async function updateSettings(user: SessionUser, body: any, meta: { ip?: 
   let mergedSettings = beforeSettings;
   if (body?.settings && typeof body.settings === "object") {
     mergedSettings = { ...beforeSettings, ...body.settings };
-    orgData.settings = JSON.stringify(mergedSettings);
   }
-  if (!Object.keys(orgData).length) throw badRequest("Nothing to update.");
+  // Church logo writes: explicit external URL (logoUrl) or uploaded-file ref (logoStorageKey).
+  if (body?.logoUrl !== undefined) mergedSettings = { ...mergedSettings, logoUrl: typeof body.logoUrl === "string" && body.logoUrl.trim() ? body.logoUrl.trim() : null };
+  if (body?.logoStorageKey !== undefined) mergedSettings = { ...mergedSettings, logoStorageKey: typeof body.logoStorageKey === "string" && body.logoStorageKey.trim() ? body.logoStorageKey.trim() : null };
 
-  const updated = await db.organization.update({ where: { id: org.id }, data: orgData });
+  const nextOrgData: any = { ...orgData };
+  if (Object.keys(mergedSettings).length) nextOrgData.settings = JSON.stringify(mergedSettings);
+  const mergedChanged = JSON.stringify(mergedSettings ?? {}) !== JSON.stringify(beforeSettings ?? {});
+  if (!Object.keys(nextOrgData).length && !mergedChanged) throw badRequest("Nothing to update.");
+
+  const updated = await db.organization.update({ where: { id: org.id }, data: nextOrgData });
   await audit({
     orgId: user.orgId, actor: user, action: "settings.update", entityType: "organization", entityId: org.id,
     before: { name: org.name, legalName: org.registeredLegalName, denomination: org.denomination, settings: beforeSettings },

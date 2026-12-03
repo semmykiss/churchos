@@ -219,6 +219,33 @@ function assertValidFileSig(versionId: string, shareToken: string | null, exp: s
   }
 }
 
+/**
+ * Resolve a church's logo URL from the org settings JSON blob:
+ *   1. explicit `logoUrl` (external image URL) wins when set
+ *   2. otherwise `logoStorageKey` (uploaded file) → freshly signed URL for the
+ *      latest version holding that key (signed URLs expire, so branding re-resolves
+ *      at lookup time — the durable ref lives in settings, not in a temp token)
+ */
+export async function resolveOrgLogoUrl(orgId: string, settings: string | Record<string, unknown> | null | undefined): Promise<string | null> {
+  let s: Record<string, unknown> = {};
+  if (typeof settings === "string") {
+    try { s = JSON.parse(settings) as Record<string, unknown>; } catch { s = {}; }
+  } else if (settings && typeof settings === "object") {
+    s = settings;
+  }
+  const storageKey = typeof s.logoStorageKey === "string" ? s.logoStorageKey.trim() : "";
+  if (storageKey) {
+    const version = await db.documentVersion.findFirst({
+      where: { orgId, storageKey, document: { deletedAt: null } },
+      orderBy: { version: "desc" },
+      select: { id: true },
+    });
+    if (version) return signedFileUrl(version.id).url;
+  }
+  const logoUrl = typeof s.logoUrl === "string" ? s.logoUrl.trim() : "";
+  return logoUrl || null;
+}
+
 // ═══════════════════════════ LIST + STATS ═════════════════════════════════════
 
 export interface ListParams {
@@ -692,7 +719,7 @@ export async function createFromUpload(
     },
     include: { tags: { include: { tag: true } }, folder: { select: { name: true } }, acls: true },
   });
-  await db.documentVersion.create({
+  const version = await db.documentVersion.create({
     data: {
       orgId: user.orgId, documentId: doc.id, version: 1,
       fileName, mimeType: file.mimeType, byteSize: file.buffer.length,
@@ -708,7 +735,8 @@ export async function createFromUpload(
     ip: meta.ip, userAgent: meta.userAgent,
   });
 
-  return (await serializeDocs(user, [doc]))[0];
+  const created = (await serializeDocs(user, [doc]))[0];
+  return { ...created, downloadUrl: signedFileUrl(version.id).url, storageKey };
 }
 
 export async function addVersionFromUpload(

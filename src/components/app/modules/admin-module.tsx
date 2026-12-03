@@ -12,7 +12,7 @@
  *
  * Every mutation requires the "admin.manage" permission and is audited.
  */
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, qs } from "@/lib/api";
 import { ACCESS_LEVELS, fmtDateTime, fmtMoney, type Paged, type PersonListItem, type SessionUser } from "@/lib/types";
@@ -25,6 +25,7 @@ import {
   MessageSquare, Plus, Pencil, Copy, ScanLine, Send, Settings, Sparkles, Trash2, RotateCcw, Save,
   ShieldCheck, Upload, UserPlus, Users as UsersIcon, UsersRound, UserRound, Workflow,
 } from "lucide-react";
+import { uploadDocumentFile } from "@/features/documents/api/documents";
 import {
   EmptyState, ErrorBlock, LoadingBlock, PageHeader, Section, StatCard, StatusBadge, useApiQuery, type ModuleProps,
 } from "@/components/app/shared";
@@ -115,6 +116,7 @@ interface SettingsDTO {
     monthlyBudgetCents?: number | null;
     quietHours?: unknown;
     logoUrl?: string | null;
+    logoStorageKey?: string | null;
     pastorCanViewIndividualGiving?: boolean;
     featureCareRadar?: boolean;
     featureBoardReports?: boolean;
@@ -1755,6 +1757,9 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
   });
   const [logoDraft, setLogoDraft] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
+  const [logoStorageKey, setLogoStorageKey] = useState<string | null>(null);
+  const logoStorageKeyRef = useRef<string | null>(null);
+  logoStorageKeyRef.current = logoStorageKey;
 
   useEffect(() => {
     const o = q.data?.org;
@@ -1773,7 +1778,12 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
 
   useEffect(() => {
     setLogoDraft(q.data?.settings?.logoUrl ?? "");
+    setLogoStorageKey(q.data?.settings?.logoStorageKey ?? null);
   }, [q.data]);
+
+  const logoDraftRef = useRef(logoDraft);
+  logoDraftRef.current = logoDraft;
+  const [logoFile, setLogoFile] = useState<File | null>(null);
 
   const saveProfileMut = useMutation({
     mutationFn: () => api.put("/admin/settings", {
@@ -1784,7 +1794,9 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
       headPastorName: orgDraft.headPastorName || null,
       headPastorPhone: orgDraft.headPastorPhone || null,
       headPastorEmail: orgDraft.headPastorEmail || null,
-      settings: { logoUrl: logoDraft.trim() || null },
+      settings: logoStorageKeyRef.current
+        ? { logoStorageKey: logoStorageKeyRef.current }
+        : { logoUrl: logoDraftRef.current.trim() || null },
     }),
     onSuccess: () => {
       toast.success("Church profile saved.");
@@ -1798,6 +1810,34 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
       setSavingProfile(false);
     },
   });
+
+  async function onLogoFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLogoFile(file);
+    try {
+      const handle = uploadDocumentFile(file, {
+        title: "Church logo",
+        description: "",
+        category: "resource",
+        accessLevel: "public",
+        tags: [],
+      });
+      const doc = await handle.promise;
+      setLogoStorageKey(doc.storageKey ?? null);
+      setLogoDraft(doc.downloadUrl ?? "");
+      logoDraftRef.current = doc.downloadUrl ?? "";
+      setSavingProfile(true);
+      try {
+        await saveProfileMut.mutateAsync();
+      } finally {
+        setSavingProfile(false);
+      }
+    } catch (err) {
+      toast.error(errMsg(err));
+      setSavingProfile(false);
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -1861,27 +1901,36 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
               </div>
 
               <div className="space-y-1.5 border-t pt-4">
-                <Label htmlFor="church-profile-logo">Church logo URL</Label>
+                <Label htmlFor="church-profile-logo">Church logo</Label>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
                   <Input
-                    id="church-profile-logo" value={logoDraft} disabled={!isOwner} onChange={(e) => setLogoDraft(e.target.value)}
-                    placeholder="https://…/church-logo.png" className="sm:max-w-sm" maxLength={2048}
+                    id="church-profile-logo-file"
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void onLogoFile(e)}
+                    disabled={!isOwner || savingProfile}
+                    className="text-sm file:mr-3 file:rounded-md file:border-0 file:bg-transparent file:text-sm file:font-medium"
                   />
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={!isOwner || savingProfile || logoDraft.trim() === (q.data?.settings?.logoUrl ?? "")}
+                    disabled={!isOwner || savingProfile}
                     onClick={() => saveProfileMut.mutate()}
                   >
                     <Save /> {savingProfile ? "Saving…" : "Save profile"}
                   </Button>
                 </div>
+                <Input
+                  id="church-profile-logo" value={logoDraft} disabled={!isOwner} onChange={(e) => { setLogoDraft(e.target.value); setLogoStorageKey(null); }}
+                  placeholder="https://…/church-logo.png" className="sm:max-w-sm" maxLength={2048}
+                />
                 {logoDraft.trim() ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={logoDraft.trim()} alt="Church logo preview" className="h-16 w-16 rounded-lg border object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
                 ) : null}
                 <p className="text-xs text-muted-foreground">
-                  Resolved for tenant-branded surfaces (subdomain login chip, tenant lookups). Leave blank for no logo.
+                  Upload an image from this device (PNG/JPG) or paste an image URL. Resolved for tenant-branded surfaces
+                  (subdomain login chip, tenant lookups). Leave blank for no logo.
                 </p>
               </div>
             </CardContent>

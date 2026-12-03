@@ -11,6 +11,7 @@ import { encryptField, maskSensitive, decryptField } from "@/server/services/ten
 import { firstAvailableSubdomain, reserveSubdomainInTx, slugifySubdomain, subdomainAvailable, tenantUrl, validateSubdomain } from "@/server/services/tenant/subdomain";
 import { DPA_VERSION } from "@/lib/nigeria";
 import { provisionDefaults } from "./defaults";
+import { resolveOrgLogoUrl } from "@/server/services/documents";
 
 /**
  * Tenant onboarding service (backend only) — spec §4/§5.
@@ -562,14 +563,10 @@ export async function brandingForSubdomain(subdomain: string) {
   // SOFT-DELETED tenant's branding after its slug was released.
   const org = await db.organization.findFirst({
     where: { slug: clean, deletedAt: null },
-    select: { name: true, slug: true, status: true, denomination: true, settings: true },
+    select: { id: true, name: true, slug: true, status: true, denomination: true, settings: true },
   });
   if (!org) return { found: false as const };
-  let logoUrl: string | null = null;
-  try {
-    const settings = org.settings ? (JSON.parse(org.settings) as Record<string, unknown>) : {};
-    logoUrl = typeof settings.logoUrl === "string" ? settings.logoUrl : null;
-  } catch { /* ignore */ }
+  const logoUrl = await resolveOrgLogoUrl(org.id, org.settings ? (JSON.parse(org.settings) as Record<string, unknown>) : null);
   return {
     found: true as const,
     name: org.name,
