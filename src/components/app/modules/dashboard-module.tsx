@@ -5,8 +5,7 @@
  * Single read: GET reports/this-week. No required input.
  */
 import {
-  ArrowRight, CheckCircle2, Circle, HandCoins, HeartHandshake, TrendingDown, TrendingUp,
-  UserPlus, Users, X,
+  ArrowRight, CheckCircle2, Circle, HeartHandshake, UserPlus, X,
 } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -16,10 +15,11 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   EmptyState, ErrorBlock, LoadingBlock, PageHeader, PersonAvatar, Section,
-  StatCard, StatusBadge, useApiQuery, type ModuleProps,
+  StatusBadge, useApiQuery, type ModuleProps,
 } from "@/components/app/shared";
+import DashboardStrip from "@/components/app/dashboard/dashboard-strip";
 import { cn } from "@/lib/utils";
-import { canDo, fmtDate, fmtDateTime, fmtMoney } from "@/lib/types";
+import { canDo, fmtDate, fmtDateTime } from "@/lib/types";
 import type { NeedsAttentionResp } from "@/components/app/pipeline/pipeline-shared";
 
 // ── Contract shapes (docs/api-contract.md → Reports → this-week) ─────────────
@@ -76,22 +76,6 @@ function UrgencyBadge({ urgency }: { urgency: string }) {
     <Badge variant="outline" className={cn("border-transparent font-medium capitalize", cls)}>
       {urgency}
     </Badge>
-  );
-}
-
-function AttendanceDeltaSub({ report }: { report: ThisWeekReport }) {
-  const delta = report.attendanceThisWeek - report.attendanceLastWeek;
-  const up = delta >= 0;
-  const TrendIcon = up ? TrendingUp : TrendingDown;
-  return (
-    <span className="flex flex-wrap items-center gap-1">
-      <span className={cn("inline-flex items-center gap-1 font-medium", up ? "text-success" : "text-destructive")}>
-        <TrendIcon className="h-3.5 w-3.5" aria-hidden /> {Math.abs(delta)} vs last week
-      </span>
-      {report.attendanceSameWeekLastYear != null ? (
-        <span className="text-muted-foreground/70">· {report.attendanceSameWeekLastYear} same week last year</span>
-      ) : null}
-    </span>
   );
 }
 
@@ -318,15 +302,6 @@ export default function DashboardModule({ user }: ModuleProps) {
   const d = reportQ.data;
   const canPipeline = canDo(user, "pipeline.view");
 
-  const urgentCareCount = (d?.openCareCases ?? []).filter(
-    (c) => c.urgency === "urgent" || c.urgency === "high",
-  ).length;
-
-  const budgetPct =
-    d && d.givingBudgetCents > 0
-      ? Math.max(0, Math.min(100, Math.round((d.givingMtdCents / d.givingBudgetCents) * 100)))
-      : 0;
-
   const sunday = d?.upcomingSunday;
   // Volunteer team staffing (Volunteers module is live again).
   const volunteerPct =
@@ -350,43 +325,8 @@ export default function DashboardModule({ user }: ModuleProps) {
         <ErrorBlock error={reportQ.error} />
       ) : !d ? null : (
         <>
-          {/* Stats row */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard
-              label="Attendance"
-              value={d.attendanceThisWeek}
-              icon={Users}
-              tone={d.attendanceThisWeek >= d.attendanceLastWeek ? "positive" : "negative"}
-              sub={<AttendanceDeltaSub report={d} />}
-            />
-            <StatCard
-              label="Giving MTD"
-              value={fmtMoney(d.givingMtdCents)}
-              icon={HandCoins}
-              sub={
-                <div className="space-y-1.5">
-                  <Progress value={budgetPct} aria-label={`${budgetPct}% of monthly budget received`} />
-                  <span>
-                    {budgetPct}% of {fmtMoney(d.givingBudgetCents)} budget
-                  </span>
-                </div>
-              }
-            />
-            <StatCard
-              label="First-time guests"
-              value={d.firstTimeGuests.length}
-              icon={UserPlus}
-              tone={d.firstTimeGuests.length > 0 ? "warning" : "default"}
-              sub={`${d.followUpsPending} follow-ups pending`}
-            />
-            <StatCard
-              label="Open care cases"
-              value={d.openCareCases.length}
-              icon={HeartHandshake}
-              tone={urgentCareCount > 0 ? "negative" : "default"}
-              sub={urgentCareCount > 0 ? `${urgentCareCount} urgent` : "No urgent cases"}
-            />
-          </div>
+          {/* Personal KPI strip — widgets, order and trend range saved per user */}
+          <DashboardStrip report={d} />
 
           <p className="text-xs text-muted-foreground">
             <button

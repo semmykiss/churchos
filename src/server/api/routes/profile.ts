@@ -22,6 +22,29 @@ const PEOPLE_CRM_COLUMNS = new Set([
   "name", "contact", "household", "stage", "groups", "lastSeen", "age", "campus",
 ]);
 
+const DASHBOARD_WIDGETS = new Set([
+  "attendance", "giving", "guests", "care", "newpeople", "attention", "guests-list", "sunday", "trends",
+]);
+const DASHBOARD_RANGES = new Set(["7d", "30d", "90d"]);
+
+/** Saved dashboard layout — allowlisted keys/values so a crafted body can
+ *  never inject arbitrary widget ids or blow up the saved payload. */
+function sanitizeDashboard(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const src = raw as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (Array.isArray(src.widgets)) {
+    const seen = new Set<string>();
+    const widgets = src.widgets
+      .filter((w): w is string => typeof w === "string" && DASHBOARD_WIDGETS.has(w))
+      .filter((w) => !seen.has(w) && seen.add(w))
+      .slice(0, DASHBOARD_WIDGETS.size);
+    if (widgets.length) out.widgets = widgets;
+  }
+  if (typeof src.range === "string" && DASHBOARD_RANGES.has(src.range)) out.range = src.range;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 function sanitizePeopleCrm(raw: unknown): Record<string, unknown> | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const src = raw as Record<string, unknown>;
@@ -44,14 +67,16 @@ export function registerProfileRoutes() {
       if (!ctx.user) throw badRequest("Sign-in required.");
       const theme = ctx.body?.theme;
       const peopleCrm = sanitizePeopleCrm(ctx.body?.peopleCrm);
+      const dashboard = sanitizeDashboard(ctx.body?.dashboard);
       // At least one known preference key must be present.
-      if ((theme !== undefined && (typeof theme !== "string" || !ALLOWED_THEMES.has(theme))) || (!theme && !peopleCrm)) {
-        throw badRequest("Nothing to save — send a valid theme and/or peopleCrm preferences.");
+      if ((theme !== undefined && (typeof theme !== "string" || !ALLOWED_THEMES.has(theme))) || (!theme && !peopleCrm && !dashboard)) {
+        throw badRequest("Nothing to save - send a valid theme, peopleCrm or dashboard preference.");
       }
       const current = j<Record<string, unknown>>(ctx.user?.preferences ?? null, {});
       const next: Record<string, unknown> = { ...current };
       if (typeof theme === "string") next.theme = theme;
       if (peopleCrm) next.peopleCrm = { ...j<Record<string, unknown>>((current.peopleCrm as string | null) ?? null, {}), ...peopleCrm };
+      if (dashboard) next.dashboard = { ...j<Record<string, unknown>>((current.dashboard as string | null) ?? null, {}), ...dashboard };
       await db.user.update({
         where: { id: ctx.user.userId },
         data: { preferences: JSON.stringify(next) },
