@@ -70,6 +70,7 @@ import {
   FileText,
   HandCoins,
   Landmark,
+  Link2,
   Layers,
   Plus,
   Printer,
@@ -173,7 +174,26 @@ export default function GivingModule({ user }: ModuleProps) {
     <div className="space-y-6">
       <PageHeader
         title="Giving"
-        description="An append-only gift ledger: splits must balance, batches post under two-person control, and corrections are reversal entries — never edits."
+        description="An append-only gift ledger: splits must balance, batches post under two-person control, and corrections are reversal entries - never edits."
+        actions={
+          <Button
+            variant="outline"
+            className="h-11 gap-2 lg:h-9"
+            onClick={() => {
+              void (async () => {
+                try {
+                  const { path } = await api.get<{ path: string }>("/giving/public-link");
+                  await navigator.clipboard.writeText(`${window.location.origin}${path}`);
+                  toast.success("Public giving link copied to clipboard.");
+                } catch {
+                  toast.error("Could not copy the giving link.");
+                }
+              })();
+            }}
+          >
+            <Link2 className="h-4 w-4" aria-hidden /> Copy giving link
+          </Button>
+        }
       />
       <Tabs defaultValue="gifts">
         <TabsList>

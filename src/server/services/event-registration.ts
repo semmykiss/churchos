@@ -6,6 +6,7 @@ import sharp from "sharp";
 import { db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { badRequest, notFound } from "@/server/http";
+import { checkRate } from "@/server/services/documents/rate-limit";
 import type { SessionUser } from "@/server/permissions";
 import type { Meta } from "./events";
 
@@ -1161,4 +1162,184 @@ export async function exportAttendanceWorkbook(user: SessionUser, eventId: strin
       "Cache-Control": "no-store",
     },
   });
+}
+
+// ── public RSVP (no session) — /e/<eventId> ───────────────────────────────────
+// The event id is the only locator; the org is resolved from the event row,
+// never from the client. No member data, attendee lists or capacity internals
+// beyond "seats left" are exposed. Capacity/waitlist logic is the SAME as the
+// staff flow (resolvePlacement + heldSeats), so public and staff never disagree.
+const PUBLIC_GUEST_FIELDS = ["name", "email", "phone"] as const;
+
+export async function publicEventInfo(eventId: string) {
+  const event = await db.event.findFirst({
+    where: { id: eventId, status: { not: "cancelled" } },
+    include: {
+      ticketTypes: {
+        where: { isActive: true },
+        orderBy: { sortOrder: "asc" },
+      },
+    },
+  });
+  if (!event || !event.registrationEnabled) throw notFound("Registration is not open for this event.");
+  const orgId = event.orgId;
+  const org = await db.organization.findUnique({
+    where: { id: orgId },
+    select: { id: true, name: true, status: true, deletedAt: true },
+  });
+  if (!org || org.status !== "active" || org.deletedAt !== null) throw notFound("Registration is not open for this event.");
+
+  const { held } = await heldSeats(orgId, eventId);
+  const closed =
+    !!event.registrationDeadline && new Date(event.registrationDeadline).getTime() < Date.now();
+  const full = event.registrationCapacity != null && held >= event.registrationCapacity;
+
+  return {
+    churchName: org.name,
+    logoUrl: `/api/v1/branding/logo/${org.id}`,
+    open: !closed,
+    closed,
+    full,
+    waitlist: full,
+    event: {
+      id: event.id,
+      name: event.name,
+      kind: event.kind,
+      startsAt: event.startsAt.toISOString(),
+      endsAt: event.endsAt.toISOString(),
+      roomText: event.roomText,
+      note: event.registrationNote,
+      seatsLeft: event.registrationCapacity == null ? null : Math.max(0, event.registrationCapacity - held),
+      currency: event.ticketTypes.find((t) => t.priceCents > 0)?.currency ?? "NGN",
+    },
+    ticketTypes: event.ticketTypes.map((t) => ({
+      id: t.id,
+      name: t.name,
+      description: t.description,
+      priceCents: t.priceCents,
+      maxPerOrder: t.maxPerOrder,
+      seatsLeft: t.capacity == null ? null : Math.max(0, t.capacity - t.soldCount),
+    })),
+  };
+}
+
+export interface PublicRegistrationInput {
+  guestName?: string;
+  guestEmail?: string;
+  guestPhone?: string;
+  ticketTypeId?: string;
+  quantity?: number;
+  notes?: string;
+  website?: string; // honeypot
+}
+
+export async function publicRegister(
+  eventId: string,
+  input: PublicRegistrationInput,
+  meta?: Meta,
+) {
+  checkRate(`public-rsvp:${meta?.ip ?? "unknown"}`, 8, 60_000);
+  const event = await db.event.findFirst({
+    where: { id: eventId, status: { not: "cancelled" } },
+  });
+  if (!event || !event.registrationEnabled) throw notFound("Registration is not open for this event.");
+  const orgId = event.orgId;
+  if (event.registrationDeadline && new Date(event.registrationDeadline).getTime() < Date.now()) {
+    throw badRequest("Registration for this event has closed.");
+  }
+
+  if (String(input.website ?? "").trim()) {
+    // Silent bot rejection — same success shape as the connect card.
+    return { ok: true as const, registrationId: null, status: "confirmed", message: "You're registered." };
+  }
+
+  const guestName = String(input.guestName ?? "").trim().slice(0, 120);
+  if (!guestName) throw badRequest("Enter your name to register.");
+  const guestEmail = String(input.guestEmail ?? "").trim().toLowerCase().slice(0, 160) || null;
+  if (guestEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestEmail)) throw badRequest("Enter a valid email address, or leave it blank.");
+  const guestPhone = String(input.guestPhone ?? "").trim().slice(0, 40) || null;
+  if (!guestEmail && !guestPhone) throw badRequest("Add an email or phone number so we can reach you.");
+  const quantity = Math.max(1, Math.min(MAX_SEATS_PER_ORDER, Math.round(Number(input.quantity) || 1)));
+
+  const ticketType = input.ticketTypeId
+    ? await requireTicketType(orgId, eventId, input.ticketTypeId)
+    : await db.eventTicketType.findFirst({
+        where: { orgId, eventId, isActive: true },
+        orderBy: { sortOrder: "asc" },
+      });
+  if (input.ticketTypeId && !ticketType?.isActive) throw badRequest("That ticket type is no longer active.");
+  if (ticketType && quantity > ticketType.maxPerOrder) {
+    throw badRequest(`"${ticketType.name}" allows at most ${ticketType.maxPerOrder} seat(s) per order.`);
+  }
+
+  const placement = await resolvePlacement(orgId, event, ticketType, quantity);
+  const paid = !!ticketType && ticketType.priceCents > 0;
+  const status = placement === "waitlist" ? "waitlist" : paid ? "pending_payment" : "confirmed";
+  const reg = await db.eventRegistration.create({
+    data: {
+      orgId,
+      eventId,
+      ticketTypeId: ticketType?.id ?? null,
+      personId: null,
+      guestName,
+      guestEmail,
+      guestPhone,
+      quantity,
+      status,
+      amountDueCents: status === "pending_payment" ? ticketType!.priceCents * quantity : 0,
+      paymentMethod: status === "confirmed" ? "free" : null,
+      qrToken: await newQrToken(),
+      notes: String(input.notes ?? "").trim().slice(0, 500) || null,
+      source: "public",
+      createdByName: guestName,
+    },
+  });
+  if (status !== "waitlist" && ticketType) {
+    await db.eventTicketType.update({ where: { id: ticketType.id }, data: { soldCount: { increment: quantity } } });
+  }
+  await audit({
+    orgId,
+    actorType: "system",
+    actorLabel: `Public guest — ${guestName}`,
+    action: "public.registration.create",
+    entityType: "event_registration",
+    entityId: reg.id,
+    after: { eventId, quantity, status, source: "public" },
+    ip: meta?.ip,
+    userAgent: meta?.userAgent,
+  });
+
+  return {
+    ok: true as const,
+    registrationId: reg.id,
+    status: reg.status,
+    qrToken: reg.qrToken,
+    message:
+      reg.status === "waitlist"
+        ? "You're on the waiting list — we'll let you know when a seat opens."
+        : reg.status === "pending_payment"
+          ? "You're registered. The church office will confirm your payment."
+          : "You're registered. Show your ticket at the door.",
+  };
+}
+
+/** Public pass lookup by QR token — powers the "view my ticket" link on the
+ *  confirmation screen (no session, org scoped via the registration row). */
+export async function publicTicketByToken(qrToken: string) {
+  const token = normalizeQrToken(qrToken);
+  if (!token) throw notFound("Ticket not found.");
+  const reg = await db.eventRegistration.findUnique({
+    where: { qrToken: token },
+    include: { event: { select: { id: true, name: true, startsAt: true, roomText: true } } },
+  });
+  if (!reg) throw notFound("Ticket not found.");
+  return {
+    guestName: reg.guestName,
+    quantity: reg.quantity,
+    status: reg.status,
+    eventName: reg.event.name,
+    startsAt: reg.event.startsAt.toISOString(),
+    roomText: reg.event.roomText,
+    checkedInAt: reg.checkedInAt?.toISOString() ?? null,
+  };
 }
