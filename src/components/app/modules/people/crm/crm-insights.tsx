@@ -136,7 +136,7 @@ export function InsightsStrip({ insights, isLoading, activeFilters, onSelect, sc
             <Card key={p.key} className="gap-2 py-3">
               <CardHeader className="px-3">
                 <CardTitle className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
-                  <span className="truncate">{p.label}</span>
+                  <span className="line-clamp-2 leading-tight">{p.label}</span>
                   <Skeleton className="h-6 w-6 rounded-lg" />
                 </CardTitle>
               </CardHeader>
@@ -176,7 +176,7 @@ export function InsightsStrip({ insights, isLoading, activeFilters, onSelect, sc
             >
               <CardHeader className="px-3">
                 <CardTitle className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted">
-                  <span className="truncate">{preset.label}</span>
+                  <span className="line-clamp-2 leading-tight">{preset.label}</span>
                   <span className={cn("flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition-colors", TONE_CLASS[preset.tone])}>
                     <Icon className="h-3 w-3" aria-hidden />
                   </span>

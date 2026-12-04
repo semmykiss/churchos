@@ -17,14 +17,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import {
   BookmarkPlus, CalendarClock, ClipboardList, Columns3, Download, History, Home, Import,
-  KanbanSquare, LayoutGrid, ListFilter, Plus, Search, ShieldCheck, Table2,
+  KanbanSquare, LayoutGrid, ListFilter, MoreHorizontal, Plus, Search, ShieldCheck, Table2,
   TableProperties, UserPlus,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel,
-  DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem,
+  DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -484,42 +484,49 @@ export function PeopleCrm({
           title="People"
           description="Your congregation at a glance — insights, households, follow-up and data health."
           actions={
-            <>
-              <Button type="button" variant="ghost" onClick={onClassic} aria-label="Switch to the classic People view">
-                <History className="h-4 w-4" /> Classic view
-              </Button>
+            // One tidy row: primary action first, secondary actions in an overflow menu.
+            <div className="flex flex-wrap items-center justify-end gap-2">
               {canImport ? (
-                <Button type="button" variant="outline" onClick={() => setImportOpen(true)} aria-label="Import people from a spreadsheet">
-                  <Import className="h-4 w-4" /> Import
-                </Button>
-              ) : null}
-              {canExport ? (
-                <Button type="button" variant="outline" onClick={() => setExportOpen(true)} aria-label="Export people to CSV or Excel">
-                  <Download className="h-4 w-4" /> Export
+                <Button type="button" variant="outline" size="sm" className="h-11 gap-2 lg:h-9" onClick={() => setImportOpen(true)} aria-label="Import people from a spreadsheet">
+                  <Import className="h-4 w-4" aria-hidden /> Import
                 </Button>
               ) : null}
               {canCreate ? (
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => { setFormMode("visitor"); setAddOpen(true); }}
-                    aria-label="Quick-add a new visitor"
-                  >
-                    <UserPlus className="h-4 w-4" aria-hidden />
-                    <span className="hidden lg:inline">New visitor</span>
-                  </Button>
-                  <Button type="button" onClick={() => { setFormMode("add"); setAddOpen(true); }}>
-                    <Plus className="h-4 w-4" aria-hidden /> Add person
-                  </Button>
-                </div>
+                <Button type="button" size="sm" className="h-11 gap-2 lg:h-9" onClick={() => { setFormMode("add"); setAddOpen(true); }}>
+                  <Plus className="h-4 w-4" aria-hidden /> Add person
+                </Button>
               ) : null}
-            </>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="icon" className="h-11 w-11 lg:h-9 lg:w-9" aria-label="More people actions">
+                    <MoreHorizontal className="h-4 w-4" aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={onClassic}>
+                    <History className="h-4 w-4" aria-hidden /> Classic view
+                  </DropdownMenuItem>
+                  {canCreate ? (
+                    <DropdownMenuItem onSelect={() => { setFormMode("visitor"); setAddOpen(true); }}>
+                      <UserPlus className="h-4 w-4" aria-hidden /> Quick-add visitor
+                    </DropdownMenuItem>
+                  ) : null}
+                  {canExport ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={() => setExportOpen(true)}>
+                        <Download className="h-4 w-4" aria-hidden /> Export people
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           }
         />
 
         <Tabs value={tab} onValueChange={setTab} className="min-h-0">
-          <TabsList aria-label="People sections">
+          <TabsList aria-label="People sections" className="h-auto flex-wrap justify-start gap-y-1">
             <TabsTrigger value="people">People</TabsTrigger>
             <TabsTrigger value="households">Households</TabsTrigger>
             {canFollowUps ? <TabsTrigger value="followups">Follow-ups</TabsTrigger> : null}
