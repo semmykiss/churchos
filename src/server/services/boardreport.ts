@@ -243,91 +243,368 @@ function esc(s: unknown): string {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 }
 
+/** "returning_guest" → "Returning Guest" — raw keys never appear in a board pack. */
+function titleCase(v: unknown): string {
+  const s = String(v ?? "").trim();
+  if (!s) return "Unspecified";
+  return s
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 function tableHtml(columns: string[], rows: (string | number)[][]): string {
-  if (!rows.length) return `<p class="muted">No data for this period.</p>`;
-  return `<table><thead><tr>${columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows
+  if (!rows.length) return `<p class="empty">No data was recorded for this period.</p>`;
+  return `<table class="data-table"><thead><tr>${columns
+    .map((c) => `<th>${esc(c)}</th>`)
+    .join("")}</tr></thead><tbody>${rows
     .map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`)
     .join("")}</tbody></table>`;
 }
 
-/** Render the frozen snapshot into a clean, print-ready HTML document. */
+function kpiCard(label: string, value: string, note?: string): string {
+  return `<div class="kpi"><p class="kpi-label">${esc(label)}</p><p class="kpi-value">${esc(value)}</p>${
+    note ? `<p class="kpi-note">${esc(note)}</p>` : ""
+  }</div>`;
+}
+
+function reportSection(number: number, title: string, subtitle: string, body: string): string {
+  return `<section class="report-section">
+    <div class="section-head">
+      <span class="section-no">${String(number).padStart(2, "0")}</span>
+      <div><h2>${esc(title)}</h2><p>${esc(subtitle)}</p></div>
+    </div>
+    ${body}
+  </section>`;
+}
+
+interface AttendanceRow {
+  label?: string;
+  week?: string;
+  weekStart?: string;
+  headcount?: number;
+  checkedIn?: number;
+  present?: number;
+  uniqueAdults?: number;
+  uniqueKids?: number;
+}
+
+/**
+ * Render the frozen snapshot into a print-ready, letterhead-style board pack.
+ * The document is intentionally self-contained (no external fonts or assets)
+ * so the downloaded HTML prints identically on any machine.
+ */
 export function renderBoardReportHtml(snapshot: BoardSnapshot, templateName: string): string {
   const s = snapshot.sections;
   const parts: string[] = [];
+  const summary: string[] = [];
 
-  if (s.membership) {
-    const m = s.membership as { totalActive: number; byStage: { stage: string; count: number }[]; newInPeriod: { count: number } };
-    parts.push(`<h2>Membership</h2>${tableHtml(["Metric", "Value"], [
-      ["Active people", m.totalActive],
-      ["New in period", m.newInPeriod?.count ?? 0],
-      ...m.byStage.map((b) => [`Stage: ${b.stage}`, b.count] as (string | number)[]),
-    ])}`);
-  }
-  if (s.attendance) {
-    const a = s.attendance as { series?: { week?: string; label?: string; present?: number }[]; average?: number; summary?: unknown };
-    const series = (a.series ?? []) as { week?: string; label?: string; present?: number }[];
-    parts.push(`<h2>Attendance</h2>${tableHtml(["Week", "Present"], series.slice(-13).map((w) => [w.label ?? w.week ?? "—", w.present ?? 0]))}`);
-  }
-  if (s.giving_summary) {
-    const g = s.giving_summary as { trend?: { month?: string; totalCents?: number }[]; fundsBalance?: { fund?: string; name?: string; balanceCents?: number }[]; note?: string };
-    const trend = (g.trend ?? []) as { month?: string; totalCents?: number }[];
-    const funds = (g.fundsBalance ?? []) as { fund?: string; name?: string; balanceCents?: number }[];
-    parts.push(`<h2>Giving (aggregate)</h2>
-      <p class="muted">${esc(g.note ?? "")}</p>
-      ${tableHtml(["Month", "Total"], trend.slice(-12).map((t) => [t.month ?? "—", money(t.totalCents ?? 0)]))}
-      <h3>Fund balances</h3>
-      ${tableHtml(["Fund", "Balance"], funds.map((f) => [f.name ?? f.fund ?? "—", money(f.balanceCents ?? 0)]))}`);
-  }
-  if (s.accounting_position) {
-    const p = s.accounting_position as { position?: Record<string, unknown>; activities?: Record<string, unknown> };
-    const pos = (p.position ?? {}) as Record<string, number | { totalCents?: number }>;
-    const row = (label: string, v: unknown): (string | number)[] => [label, money(typeof v === "number" ? v : (v as { totalCents?: number })?.totalCents ?? 0)];
-    const act = (p.activities ?? {}) as { revenue?: { fundName?: string; amountCents?: number }[]; expenses?: { fundName?: string; amountCents?: number }[]; totalRevenueCents?: number; totalExpenseCents?: number; netCents?: number };
-    parts.push(`<h2>Financial position (as of period end)</h2>${tableHtml(["Item", "Amount"], [
-      row("Assets", pos.assets),
-      row("Liabilities", pos.liabilities),
-      row("Net assets", pos.netAssets),
-    ])}`);
-    parts.push(`<h3>Activity in period</h3>
-      ${tableHtml(["Fund", "Revenue"], (act.revenue ?? []).map((r) => [r.fundName ?? "—", money(r.amountCents ?? 0)]))}
-      ${tableHtml(["Fund", "Expenses"], (act.expenses ?? []).map((r) => [r.fundName ?? "—", money(r.amountCents ?? 0)]))}
-      ${tableHtml(["Total", "Amount"], [["Total revenue", money(act.totalRevenueCents ?? 0)], ["Total expenses", money(act.totalExpenseCents ?? 0)], ["Net", money(act.netCents ?? 0)]])}`);
-  }
-  if (s.compliance) {
-    const c = s.compliance as { items: { label: string; done: boolean }[]; allDone: boolean; orgStatus: string; note?: string };
-    parts.push(`<h2>Compliance</h2>${tableHtml(["Requirement", "Status"], c.items.map((i) => [i.label, i.done ? "Complete" : "Outstanding"]))}
-      <p class="muted">${esc(c.note ?? "")}</p>`);
+  const membership = s.membership as
+    | { totalActive: number; byStage: { stage: string; count: number }[]; newInPeriod: { count: number; guestsToIntegrating?: number } }
+    | undefined;
+  const attendance = s.attendance as
+    | { series?: AttendanceRow[]; byCampusByService?: { name: string; avgHeadcount: number }[] }
+    | undefined;
+  const giving = s.giving_summary as
+    | { trend?: { month?: string; totalCents?: number }[]; fundsBalance?: { fund?: string; name?: string; balanceCents?: number }[]; note?: string }
+    | undefined;
+  const accounting = s.accounting_position as
+    | { position?: Record<string, unknown>; activities?: Record<string, unknown> }
+    | undefined;
+  const compliance = s.compliance as
+    | { items: { label: string; done: boolean }[]; allDone: boolean; orgStatus: string; note?: string }
+    | undefined;
+
+  // ── 01 Membership ──────────────────────────────────────────────────────────
+  if (membership) {
+    const stages = (membership.byStage ?? []).map((b) => [titleCase(b.stage), b.count] as (string | number)[]);
+    summary.push(
+      kpiCard("Active people", String(membership.totalActive ?? 0), "on the membership roll"),
+      kpiCard("New in period", String(membership.newInPeriod?.count ?? 0), "first-time guests recorded"),
+    );
+    parts.push(
+      reportSection(
+        1,
+        "Membership",
+        "Congregation size, lifecycle composition and growth during the reporting period.",
+        `<div class="kpi-grid">
+          ${kpiCard("Active people", String(membership.totalActive ?? 0), "current roll")}
+          ${kpiCard("New in period", String(membership.newInPeriod?.count ?? 0), "first-time guests")}
+          ${kpiCard("Integrated", String(membership.newInPeriod?.guestsToIntegrating ?? 0), "moved to attender or member")}
+        </div>
+        <p class="subhead">Lifecycle composition</p>
+        ${tableHtml(["Lifecycle stage", "People"], stages)}`,
+      ),
+    );
   }
 
-  const scopeNotes = snapshot.scopeNotes.length
-    ? `<div class="scope"><h3>Scope & visibility notes</h3><ul>${snapshot.scopeNotes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>`
+  // ── 02 Attendance ──────────────────────────────────────────────────────────
+  const attendanceSeries = (attendance?.series ?? []).slice(-13);
+  const headcounts = attendanceSeries.map((w) => w.headcount ?? w.present ?? 0);
+  const avgHead = headcounts.length ? Math.round(headcounts.reduce((a, b) => a + b, 0) / headcounts.length) : 0;
+  const peakHead = headcounts.length ? Math.max(...headcounts) : 0;
+  if (attendance) {
+    summary.push(kpiCard("Avg weekly headcount", String(avgHead), "across the reporting weeks"));
+    parts.push(
+      reportSection(
+        parts.length + 1,
+        "Attendance",
+        "Weekly gathering headcount and kiosk check-in coverage (Monday–Sunday weeks).",
+        `<div class="kpi-grid">
+          ${kpiCard("Average week", String(avgHead), "people counted")}
+          ${kpiCard("Peak week", String(peakHead), "highest weekly headcount")}
+        </div>
+        ${tableHtml(
+          ["Week", "Headcount", "Checked in", "Adults", "Kids"],
+          attendanceSeries.map((w) => [
+            w.label ?? w.week ?? fmtDateS(w.weekStart ?? ""),
+            w.headcount ?? w.present ?? 0,
+            w.checkedIn ?? 0,
+            w.uniqueAdults ?? 0,
+            w.uniqueKids ?? 0,
+          ]),
+        )}
+        ${
+          attendance.byCampusByService?.length
+            ? `<p class="subhead">Average by service</p>${tableHtml(
+                ["Service", "Avg headcount"],
+                attendance.byCampusByService.slice(-10).map((x) => [x.name, x.avgHeadcount]),
+              )}`
+            : ""
+        }`,
+      ),
+    );
+  }
+
+  // ── 03 Giving ─────────────────────────────────────────────────────────────
+  const givingTrend = (giving?.trend ?? []).slice(-12);
+  const givingTotal = givingTrend.reduce((a, t) => a + (t.totalCents ?? 0), 0);
+  if (giving) {
+    summary.push(kpiCard("Giving in period", money(givingTotal), "aggregate posted gifts"));
+    parts.push(
+      reportSection(
+        parts.length + 1,
+        "Giving (aggregate)",
+        "Posted contributions by month and closing fund balances. No individual donor records are included.",
+        `<div class="kpi-grid">
+          ${kpiCard("Given in period", money(givingTotal), "posted contributions")}
+          ${kpiCard("Months reported", String(givingTrend.length), "with recorded giving")}
+        </div>
+        ${tableHtml(
+          ["Month", "Total received"],
+          givingTrend.map((t) => [t.month ?? "—", money(t.totalCents ?? 0)]),
+        )}
+        <p class="subhead">Closing fund balances</p>
+        ${tableHtml(
+          ["Fund", "Balance"],
+          (giving.fundsBalance ?? []).map((f) => [f.name ?? f.fund ?? "—", money(f.balanceCents ?? 0)]),
+        )}
+        <p class="empty">${esc(giving.note ?? "")}</p>`,
+      ),
+    );
+  }
+
+  // ── 04 Financial position ──────────────────────────────────────────────────
+  if (accounting) {
+    type LedgerLine = { code?: string; name?: string; balanceCents?: number };
+    const pos = (accounting.position ?? {}) as {
+      assets?: LedgerLine[];
+      liabilities?: LedgerLine[];
+      netAssets?: LedgerLine[];
+      totalAssetsCents?: number;
+      totalLiabilitiesCents?: number;
+      totalNetAssetsCents?: number;
+      undesignatedSurplusCents?: number;
+    };
+    const accountRows = (lines: LedgerLine[] = []): (string | number)[][] =>
+      lines.map((l) => [`${l.code ? `${l.code} · ` : ""}${l.name ?? "Account"}`, money(l.balanceCents ?? 0)]);
+    const act = (accounting.activities ?? {}) as {
+      revenue?: { fundName?: string; amountCents?: number }[];
+      expenses?: { fundName?: string; amountCents?: number }[];
+      totalRevenueCents?: number;
+      totalExpenseCents?: number;
+      netCents?: number;
+    };
+    parts.push(
+      reportSection(
+        parts.length + 1,
+        "Financial position",
+        "Balances as at the period end, followed by income and expenditure during the period.",
+        `${tableHtml(["Item", "Amount"], [
+          ["Total assets", money(pos.totalAssetsCents ?? 0)],
+          ["Total liabilities", money(pos.totalLiabilitiesCents ?? 0)],
+          ["Net assets", money(pos.totalNetAssetsCents ?? 0)],
+        ])}
+        ${pos.assets?.length ? `<p class="subhead">Asset accounts</p>${tableHtml(["Account", "Balance"], accountRows(pos.assets))}` : ""}
+        ${pos.liabilities?.length ? `<p class="subhead">Liability accounts</p>${tableHtml(["Account", "Balance"], accountRows(pos.liabilities))}` : ""}
+        ${pos.netAssets?.length ? `<p class="subhead">Net asset accounts</p>${tableHtml(["Account", "Balance"], accountRows(pos.netAssets))}` : ""}
+        <p class="subhead">Revenue by fund</p>
+        ${tableHtml(["Fund", "Amount"], (act.revenue ?? []).map((r) => [r.fundName ?? "—", money(r.amountCents ?? 0)]))}
+        <p class="subhead">Expenditure by fund</p>
+        ${tableHtml(["Fund", "Amount"], (act.expenses ?? []).map((r) => [r.fundName ?? "—", money(r.amountCents ?? 0)]))}
+        <p class="subhead">Period totals</p>
+        ${tableHtml(["Item", "Amount"], [
+          ["Total revenue", money(act.totalRevenueCents ?? 0)],
+          ["Total expenses", money(act.totalExpenseCents ?? 0)],
+          ["Net surplus / (deficit)", money(act.netCents ?? 0)],
+        ])}`,
+      ),
+    );
+  }
+
+  // ── 05 Compliance ─────────────────────────────────────────────────────────
+  if (compliance) {
+    const done = compliance.items.filter((i) => i.done).length;
+    parts.push(
+      reportSection(
+        parts.length + 1,
+        "Compliance",
+        "Registration and governance readiness. Completion status only — no identifiers are reproduced.",
+        `<div class="kpi-grid">
+          ${kpiCard("Requirements met", `${done} / ${compliance.items.length}`, compliance.allDone ? "all checks complete" : "outstanding items remain")}
+          ${kpiCard("Organisation status", titleCase(compliance.orgStatus), "current registration status")}
+        </div>
+        ${tableHtml(["Requirement", "Status"], compliance.items.map((i) => [i.label, i.done ? "Complete" : "Outstanding"]))}
+        <p class="empty">${esc(compliance.note ?? "")}</p>`,
+      ),
+    );
+  }
+
+  const summaryHtml = summary.length
+    ? `<div class="exec-summary"><h2>Executive summary</h2><div class="kpi-grid">${summary.join("")}</div></div>`
+    : "";
+
+  const scopeHtml = snapshot.scopeNotes.length
+    ? `<div class="scope"><h3>Basis of preparation &amp; scope notes</h3><ul>${snapshot.scopeNotes
+        .map((n) => `<li>${esc(n)}</li>`)
+        .join("")}</ul></div>`
     : "";
 
   return `<!doctype html>
-<html><head><meta charset="utf-8"><title>${esc(templateName)} — ${esc(snapshot.orgName)}</title>
+<html lang="en" data-board-report="2"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(templateName)} — ${esc(snapshot.orgName)}</title>
 <style>
-  body { font-family: Georgia, 'Times New Roman', serif; color: #1c1917; max-width: 800px; margin: 40px auto; padding: 0 24px; font-size: 14px; line-height: 1.55; }
-  h1 { font-size: 26px; margin-bottom: 4px; } h2 { font-size: 18px; border-bottom: 1px solid #d6d3d1; padding-bottom: 4px; margin-top: 32px; }
-  h3 { font-size: 15px; margin-bottom: 6px; }
-  table { width: 100%; border-collapse: collapse; margin: 12px 0; }
-  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #e7e5e4; }
-  th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #78716c; }
-  td:last-child, th:last-child { text-align: right; }
-  .cover-meta { color: #57534e; font-size: 13px; }
-  .muted { color: #78716c; font-size: 12px; }
-  .scope { background: #f5f5f4; border: 1px solid #e7e5e4; border-radius: 8px; padding: 12px 16px; margin-top: 32px; }
-  .ai-label { display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #fde68a; border-radius: 999px; padding: 2px 10px; font-size: 11px; font-weight: 600; }
-  footer { margin-top: 40px; border-top: 1px solid #d6d3d1; padding-top: 12px; color: #78716c; font-size: 11px; }
-  @media print { body { margin: 12mm auto; } }
+@page { size: A4; margin: 16mm 15mm; }
+  :root { --navy:#15253f; --accent:#2f5be0; --ink:#1e293b; --muted:#64748b; --line:#e2e8f0; --soft:#f6f8fc; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; padding:0; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; color:var(--ink); background:#eef1f6; font-size:13px; line-height:1.5; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  .sheet { max-width:210mm; min-height:297mm; margin:24px auto; padding:18mm 17mm 16mm; background:#fff; box-shadow:0 12px 40px rgba(15,23,42,.10); }
+  .masthead { display:flex; justify-content:space-between; align-items:center; gap:12px; padding-bottom:14px; border-bottom:2px solid var(--navy); }
+  .brand { display:flex; align-items:center; gap:10px; min-width:0; }
+  .brand-mark { width:32px; height:32px; flex:none; border-radius:8px; background:var(--navy); color:#fff; display:flex; align-items:center; justify-content:center; font-size:14px; font-weight:700; }
+  .brand b { display:block; font-size:13px; color:var(--navy); }
+  .brand small { display:block; font-size:9px; letter-spacing:.18em; text-transform:uppercase; color:var(--muted); }
+  .classification { flex:none; font-size:9px; letter-spacing:.14em; text-transform:uppercase; color:#b45309; background:#fffbeb; border:1px solid #fde68a; border-radius:999px; padding:5px 10px; }
+  .cover { padding:34px 0 22px; }
+  .eyebrow { margin:0 0 10px; font-size:10px; letter-spacing:.2em; text-transform:uppercase; font-weight:700; color:var(--accent); }
+  h1 { margin:0; font-size:30px; line-height:1.15; letter-spacing:-.03em; color:var(--navy); }
+  .subtitle { margin:10px 0 22px; font-size:12px; color:var(--muted); }
+  .meta-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .meta-grid > div { background:#fff; padding:11px 14px; }
+  .meta-grid span { display:block; font-size:9px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); }
+  .meta-grid b { display:block; margin-top:3px; font-size:12px; font-weight:600; color:var(--ink); }
+  .assurance { display:flex; gap:8px; margin-top:16px; padding:11px 14px; border:1px solid var(--line); border-radius:10px; background:var(--soft); font-size:10.5px; color:var(--muted); }
+  .assurance strong { color:var(--ink); }
+  .exec-summary { margin:24px 0 6px; }
+  .exec-summary h2 { margin:0 0 10px; font-size:10px; letter-spacing:.16em; text-transform:uppercase; color:var(--muted); }
+  .kpi-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }
+  .kpi { border:1px solid var(--line); border-radius:10px; padding:11px 12px; background:#fff; }
+  .kpi-label { margin:0; font-size:9px; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+  .kpi-value { margin:5px 0 0; font-size:19px; font-weight:650; letter-spacing:-.02em; color:var(--navy); }
+  .kpi-note { margin:3px 0 0; font-size:10px; color:var(--muted); }
+  .report-section { margin-top:26px; break-inside:avoid-page; }
+  .section-head { display:flex; gap:12px; align-items:baseline; padding-bottom:8px; margin-bottom:10px; border-bottom:1px solid var(--line); break-after:avoid; }
+  .section-no { font-size:11px; font-weight:700; letter-spacing:.06em; color:var(--accent); }
+  .section-head h2 { margin:0; font-size:16px; color:var(--navy); }
+  .section-head p { margin:2px 0 0; font-size:11px; color:var(--muted); }
+  .subhead { margin:14px 0 2px; font-size:10px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+  .data-table { width:100%; border-collapse:collapse; margin:9px 0 14px; font-size:11.5px; break-inside:avoid; }
+  .data-table th { text-align:left; padding:7px 9px; border-bottom:1px solid var(--line); font-size:9px; letter-spacing:.1em; text-transform:uppercase; color:var(--muted); }
+  .data-table td { padding:7px 9px; border-bottom:1px solid #eef2f7; }
+  .data-table tbody tr:nth-child(even) { background:var(--soft); }
+  .data-table th:last-child, .data-table td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+  .empty { color:var(--muted); font-size:10.5px; padding:2px 0; }
+  .scope { margin-top:28px; padding:13px 16px; border-left:3px solid var(--accent); border-radius:0 10px 10px 0; background:var(--soft); }
+  .scope h3 { margin:0 0 6px; font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--navy); }
+  .scope ul { margin:0; padding-left:18px; font-size:10.5px; color:var(--muted); }
+  .scope li + li { margin-top:4px; }
+  .doc-footer { display:flex; justify-content:space-between; gap:12px; margin-top:30px; padding-top:11px; border-top:1px solid var(--line); font-size:9px; color:var(--muted); }
+  @media (max-width:560px) {
+    .sheet { margin:0; padding:20px 16px; box-shadow:none; }
+    .kpi-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .meta-grid { grid-template-columns:1fr; }
+    .classification { display:none; }
+  }
+  @media print {
+    body { background:#fff; }
+    .sheet { margin:0; padding:0; max-width:none; min-height:0; box-shadow:none; }
+    .cover { padding-top:22px; }
+    .kpi-grid, .report-section, .data-table { break-inside:avoid; }
+  }
 </style></head>
 <body>
-  <h1>${esc(templateName)}</h1>
-  <p class="cover-meta"><strong>${esc(snapshot.orgName)}</strong> · Period ${fmtDateS(snapshot.periodStart)} – ${fmtDateS(snapshot.periodEnd)}<br>
-  Prepared for ${esc(snapshot.requestedBy)} on ${fmtDateS(snapshot.generatedAt)} · <span class="ai-label">AI-assisted — human-reviewed</span></p>
-  ${parts.join("\n")}
-  ${scopeNotes}
-  <footer>Generated by ChurchOS Board Reporting · Figures frozen at generation time (auditable snapshot) · Aggregate-only: contains no individual donor or member records.</footer>
+  <div class="sheet">
+    <header class="masthead">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden>${esc(String(snapshot.orgName ?? "C").charAt(0).toUpperCase())}</span>
+        <span><b>${esc(snapshot.orgName)}</b><small>Board reporting</small></span>
+      </div>
+      <span class="classification">Confidential · Board use only</span>
+    </header>
+
+    <div class="cover">
+      <p class="eyebrow">Board pack · Prepared for trustees and leadership</p>
+      <h1>${esc(templateName)}</h1>
+      <p class="subtitle">A frozen, aggregate-only view of the organisation for the reporting period.</p>
+      <div class="meta-grid">
+        <div><span>Reporting period</span><b>${fmtDateS(snapshot.periodStart)} – ${fmtDateS(snapshot.periodEnd)}</b></div>
+        <div><span>Prepared for</span><b>${esc(snapshot.requestedBy)}</b></div>
+        <div><span>Generated on</span><b>${fmtDateS(snapshot.generatedAt)}</b></div>
+        <div><span>Basis of preparation</span><b>Aggregate only · auditable snapshot</b></div>
+      </div>
+      <div class="assurance">
+        <strong>Assurance.</strong>
+        <span>Figures are drawn from the same permission-checked services used in ChurchOS and were frozen at generation time. This is an AI-assisted draft — review it before circulation. Individual donor and member records are never included.</span>
+      </div>
+    </div>
+
+    ${summaryHtml}
+    ${parts.join("\n")}
+    ${scopeHtml}
+
+    <footer class="doc-footer">
+      <span>ChurchOS Board Reporting · ${esc(templateName)}</span>
+      <span>No individual records · Snapshot frozen ${fmtDateS(snapshot.generatedAt)}</span>
+    </footer>
+  </div>
 </body></html>`;
+}
+
+/**
+ * Older generations stored a plain-text version of the document. Re-render
+ * those from their frozen snapshot on read so previously issued board packs
+ * also pick up the current house style, without changing the underlying data.
+ */
+function currentBoardHtml(row: {
+  htmlSnapshot: string | null;
+  snapshotJson: string | null;
+  templateType: string;
+}): string | null {
+  const stored = row.htmlSnapshot;
+  if (stored && stored.includes('data-board-report="2"')) return stored;
+  if (!row.snapshotJson) return stored;
+  try {
+    const snapshot = JSON.parse(row.snapshotJson) as BoardSnapshot;
+    const name =
+      row.templateType === "quarterly_trustee" ? "Quarterly Trustee Report"
+      : row.templateType === "annual_agm" ? "Annual AGM Report"
+      : row.templateType === "financial_summary" ? "Financial Summary"
+      : row.templateType;
+    return renderBoardReportHtml(snapshot, name);
+  } catch {
+    return stored;
+  }
 }
 
 export async function generateBoardReport(
@@ -448,7 +725,7 @@ export async function getBoardReport(user: SessionUser, id: string) {
     status: r.status,
     generatedAt: r.generatedAt,
     snapshot: r.snapshotJson ? JSON.parse(r.snapshotJson) : null,
-    html: r.htmlSnapshot,
+    html: currentBoardHtml(r),
   };
 }
 
@@ -459,6 +736,8 @@ export async function downloadBoardReport(user: SessionUser, id: string) {
   if (!can(user, "reports.board.view") && !can(user, "reports.board.generate")) {
     throw forbidden('Requires "reports.board.view" permission.');
   }
-  if (r.status !== "ready" || !r.htmlSnapshot) throw notFound("Report is not ready.");
-  return r.htmlSnapshot;
+  if (r.status !== "ready") throw notFound("Report is not ready.");
+  const html = currentBoardHtml(r);
+  if (!html) throw notFound("Report is not ready.");
+  return html;
 }
