@@ -16,12 +16,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import {
-  BookmarkPlus, CalendarClock, ClipboardList, Columns3, Download, History, Home, Import,
+  ArrowUpDown, BookmarkPlus, CalendarClock, ClipboardList, Columns3, Download, History, Home, Import,
   KanbanSquare, LayoutGrid, ListFilter, MoreHorizontal, Plus, Search, ShieldCheck, Table2,
-  TableProperties, UserPlus,
+  TableProperties, UserPlus, Users, type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import PeopleWorkspace from "@/components/app/modules/people/people-workspace";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem,
@@ -38,14 +37,14 @@ import { api, qs, ApiError } from "@/lib/api";
 import { STAGE_LABELS, canDo } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { FilterBuilder, FilterChips, sanitizeFilters, type FilterOptions } from "./crm-filters";
-import { InsightsStrip, type InsightPreset } from "./crm-insights";
+import { INSIGHT_PRESETS, type InsightPreset } from "./crm-insights";
 import { CrmTable } from "./crm-table";
 import { CrmCards } from "./crm-cards";
 import { CrmBoard } from "./crm-board";
 import { CrmBulkBar, type BulkAction } from "./crm-bulk-bar";
 import { FollowUpsTab } from "./crm-followups";
 import { MessageSelectionDialog } from "./crm-message-dialog";
-import { PersonProfilePage, PersonPeekDrawer, type ProfilePerms } from "./crm-profile";
+import { PersonProfilePage, type ProfilePerms } from "./crm-profile";
 import { SaveViewDialog, SmartListsTab, type ViewDraft } from "./crm-views";
 import { PersonFormSheet } from "./person-form-sheet";
 import { CustomFieldsAdmin } from "./crm-custom-fields";
@@ -120,7 +119,7 @@ export function PeopleCrm({
   }, [user.preferences]);
 
   const [tab, setTab] = useState("people");
-  const [viewMode, setViewMode] = useState<CrmViewMode>(prefs.viewMode ?? "table");
+  const [viewMode, setViewMode] = useState<CrmViewMode>(prefs.viewMode ?? "cards");
   const [searchText, setSearchText] = useState("");
   const search = useDebounced(searchText, 250);
   const [filters, setFilters] = useState<FilterGroup | null>(null);
@@ -136,7 +135,7 @@ export function PeopleCrm({
   const [exportOpen, setExportOpen] = useState(false); // Phase 7
   const [messageIds, setMessageIds] = useState<string[] | null>(null); // bulk bar "Message"
   const [editSheetId, setEditSheetId] = useState<string | null>(null);
-  const [drawerRow, setDrawerRow] = useState<CrmPersonRow | null>(null);
+
   const [hhText, setHhText] = useState("");
   const hhSearch = useDebounced(hhText, 250);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -149,7 +148,6 @@ export function PeopleCrm({
     return /^#\/people\/([\w-]+)/.exec(window.location.hash)?.[1] ?? null;
   });
   const openProfile = useCallback((id: string) => {
-    setDrawerRow(null);
     setProfileId(id);
     window.history.pushState({ chmsProfile: id }, "", `#/people/${id}`);
   }, []);
@@ -469,6 +467,36 @@ export function PeopleCrm({
     [sanitized, columns, sort, dir, viewMode]
   );
 
+  // Left rail — the module's section navigation (replaces the old tab strip).
+  interface RailItem { key: string; label: string; icon: LucideIcon; badge?: number }
+  const railGroups: { label: string; items: RailItem[] }[] = [
+    {
+      label: "Congregation",
+      items: [
+        { key: "people", label: "Directory", icon: Users, badge: insightsQ.data?.stats.totalActive ?? total },
+        { key: "households", label: "Households", icon: Home },
+        ...(canFollowUps ? [{ key: "followups", label: "Follow-ups", icon: ClipboardList }] : []),
+      ],
+    },
+    {
+      label: "Workflow",
+      items: [
+        { key: "smartlists", label: "Smart lists", icon: ListFilter },
+        { key: "datahealth", label: "Data health", icon: ShieldCheck },
+      ],
+    },
+    ...(canManageCustomFields || canFormsManage
+      ? [{
+          label: "Configure",
+          items: [
+            ...(canManageCustomFields ? [{ key: "fields", label: "Custom fields", icon: TableProperties }] : []),
+            ...(canFormsManage ? [{ key: "forms", label: "Public forms", icon: ClipboardList }] : []),
+          ],
+        }]
+      : []),
+  ];
+  const railFlat = railGroups.flatMap((g) => g.items);
+
   return (
     <TooltipProvider delayDuration={200}>
       {/* ── Phase 4: full Profile 360 page replaces the workspace ── */}
@@ -481,53 +509,173 @@ export function PeopleCrm({
         />
       ) : (
       <div className="flex min-h-0 flex-col gap-5">
-        <PageHeader
-          title="People"
-          description="Your congregation at a glance — insights, households, follow-up and data health."
-          actions={
-            // One tidy row: primary action first, secondary actions in an overflow menu.
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              {canImport ? (
-                <Button type="button" variant="outline" size="sm" className="h-11 gap-2 lg:h-9" onClick={() => setImportOpen(true)} aria-label="Import people from a spreadsheet">
-                  <Import className="h-4 w-4" aria-hidden /> Import
-                </Button>
-              ) : null}
-              {canCreate ? (
-                <Button type="button" size="sm" className="h-11 gap-2 lg:h-9" onClick={() => { setFormMode("add"); setAddOpen(true); }}>
-                  <Plus className="h-4 w-4" aria-hidden /> Add person
-                </Button>
-              ) : null}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="outline" size="icon" className="h-11 w-11 lg:h-9 lg:w-9" aria-label="More people actions">
-                    <MoreHorizontal className="h-4 w-4" aria-hidden />
+        <header className="relative overflow-hidden rounded-[1.75rem] border border-border bg-surface shadow-xs">
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                "radial-gradient(120% 160% at 0% 0%, rgba(47,91,224,0.10), transparent 55%), radial-gradient(90% 130% at 100% 0%, rgba(124,58,237,0.09), transparent 60%)",
+            }}
+          />
+          <div className="relative flex flex-col gap-5 px-5 py-5 sm:px-6 sm:py-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-primary">
+                  <Users className="h-3 w-3" aria-hidden /> Congregation
+                </span>
+                <h1 className="mt-3 font-display text-[1.9rem] font-semibold leading-none tracking-[-0.02em] text-ink">
+                  People
+                </h1>
+                <p className="mt-2 max-w-xl text-sm leading-relaxed text-ink-secondary">
+                  Every guest, attender and member — searchable, cared for, and connected.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {canImport ? (
+                  <Button type="button" variant="outline" size="sm" className="h-10 gap-2" onClick={() => setImportOpen(true)} aria-label="Import people from a spreadsheet">
+                    <Import className="h-4 w-4" aria-hidden /> Import
                   </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={onClassic}>
-                    <History className="h-4 w-4" aria-hidden /> Classic view
-                  </DropdownMenuItem>
-                  {canCreate ? (
-                    <DropdownMenuItem onSelect={() => { setFormMode("visitor"); setAddOpen(true); }}>
-                      <UserPlus className="h-4 w-4" aria-hidden /> Quick-add visitor
+                ) : null}
+                {canCreate ? (
+                  <Button type="button" size="sm" className="h-10 gap-2" onClick={() => { setFormMode("add"); setAddOpen(true); }}>
+                    <Plus className="h-4 w-4" aria-hidden /> Add person
+                  </Button>
+                ) : null}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="outline" size="icon" className="h-10 w-10" aria-label="More people actions">
+                      <MoreHorizontal className="h-4 w-4" aria-hidden />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={onClassic}>
+                      <History className="h-4 w-4" aria-hidden /> Classic view
                     </DropdownMenuItem>
-                  ) : null}
-                  {canExport ? (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onSelect={() => setExportOpen(true)}>
-                        <Download className="h-4 w-4" aria-hidden /> Export people
+                    {canCreate ? (
+                      <DropdownMenuItem onSelect={() => { setFormMode("visitor"); setAddOpen(true); }}>
+                        <UserPlus className="h-4 w-4" aria-hidden /> Quick-add visitor
                       </DropdownMenuItem>
-                    </>
-                  ) : null}
-                </DropdownMenuContent>
-              </DropdownMenu>
+                    ) : null}
+                    {canExport ? (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={() => setExportOpen(true)}>
+                          <Download className="h-4 w-4" aria-hidden /> Export people
+                        </DropdownMenuItem>
+                      </>
+                    ) : null}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
             </div>
-          }
-        />
 
-        <Tabs value={tab} onValueChange={setTab} className="min-h-0">
-          <TabsList aria-label="People sections" className="h-auto flex-wrap justify-start gap-y-1">
+            {insightsQ.data ? (
+              <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-3 xl:grid-cols-5">
+                {INSIGHT_PRESETS.map((preset) => {
+                  const Icon = preset.icon;
+                  const tone =
+                    preset.tone === "positive" ? "text-success"
+                    : preset.tone === "warning" ? "text-warning"
+                    : preset.tone === "negative" ? "text-danger"
+                    : "text-primary";
+                  return (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      onClick={() => onPreset(preset)}
+                      className="group bg-surface px-3.5 py-2.5 text-left transition-colors hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    >
+                      <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
+                        <Icon className={cn("h-3 w-3", tone)} aria-hidden />
+                        <span className="truncate">{preset.label}</span>
+                      </span>
+                      <span className="mt-0.5 flex items-baseline gap-2">
+                        <span className={cn("font-display text-xl font-semibold tabular-nums", tone)}>
+                          {insightsQ.data.stats[preset.key]}
+                        </span>
+                        <span className="text-[10px] text-ink-muted opacity-0 transition-opacity group-hover:opacity-100">
+                          view in list
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        </header>
+
+        <div className="flex min-h-0 items-start gap-5">
+          <aside className="sticky top-4 hidden w-56 shrink-0 lg:block">
+            <nav aria-label="People sections" className="rounded-2xl border border-border bg-surface p-1.5 shadow-xs">
+              {railGroups.map((group) => (
+                <div key={group.label} className="py-1 first:pt-0 last:pb-0">
+                  <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
+                    {group.label}
+                  </p>
+                  <ul className="space-y-0.5">
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const active = tab === item.key;
+                      return (
+                        <li key={item.key}>
+                          <button
+                            type="button"
+                            onClick={() => setTab(item.key)}
+                            aria-current={active ? "page" : undefined}
+                            className={cn(
+                              "flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition-colors",
+                              active
+                                ? "bg-primary font-medium text-primary-foreground shadow-xs"
+                                : "text-ink-secondary hover:bg-surface-sunken hover:text-ink",
+                            )}
+                          >
+                            <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                            {item.badge != null && item.badge > 0 ? (
+                              <span className={cn(
+                                "rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
+                                active ? "bg-white/20 text-white" : "bg-surface-sunken text-ink-muted",
+                              )}>
+                                {item.badge}
+                              </span>
+                            ) : null}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </nav>
+          </aside>
+
+          <div className="min-w-0 flex-1">
+            <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 lg:hidden" role="group" aria-label="People sections">
+              {railFlat.map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setTab(item.key)}
+                    aria-pressed={active}
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
+                      active
+                        ? "bg-primary text-primary-foreground shadow-xs"
+                        : "border border-border bg-surface text-ink-secondary hover:border-border-strong hover:text-ink",
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" aria-hidden /> {item.label}
+                  </button>
+                );
+              })}
+            </div>
+            <Tabs value={tab} onValueChange={setTab} className="min-h-0">
+              <TabsList aria-label="People sections" className="sr-only">
             <TabsTrigger value="people">People</TabsTrigger>
             <TabsTrigger value="households">Households</TabsTrigger>
             {canFollowUps ? <TabsTrigger value="followups">Follow-ups</TabsTrigger> : null}
@@ -538,12 +686,223 @@ export function PeopleCrm({
           </TabsList>
 
           {/* ── People tab ── */}
-          <TabsContent value="people" className="mt-4 min-h-0 outline-none">
-            <PeopleWorkspace
-              user={user}
-              onOpenProfile={openProfile}
-              onSection={setTab}
-            />
+          <TabsContent value="people" className="mt-4 flex min-h-0 flex-col gap-4 outline-none">
+            {/* Toolbar — search, filters, view switcher, column controls */}
+            <div className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-2.5 shadow-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-52 flex-1">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" aria-hidden />
+                  <Input
+                    ref={searchRef}
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    placeholder="Search name, phone, email, household or tag…"
+                    aria-label="Search people"
+                    className="h-10 rounded-full border-transparent bg-surface-sunken pl-10 shadow-none focus-visible:bg-surface"
+                  />
+                </div>
+                <FilterBuilder filters={filters} options={filterOptions} onChange={setFilters} />
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="outline" className="h-10 gap-2 rounded-full" aria-label="Sort people">
+                      <ArrowUpDown className="h-4 w-4" aria-hidden />
+                      <span className="hidden sm:inline">Sort</span>
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuLabel className="text-xs">Sort by</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={`${sort}:${dir}`}
+                      onValueChange={(v) => {
+                        const [nextSort, nextDir] = v.split(":");
+                        setSort(nextSort);
+                        setDir(nextDir as "asc" | "desc");
+                      }}
+                    >
+                      <DropdownMenuRadioItem value="name:asc">Name A–Z</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="name:desc">Name Z–A</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="lastSeen:desc">Recently seen</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="createdAt:desc">Newest first</DropdownMenuRadioItem>
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <div className="flex items-center gap-1 rounded-full border border-border bg-surface p-0.5" role="group" aria-label="View mode">
+                  {VIEW_MODES.map(({ id, label, icon: Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={cn(
+                        "flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        viewMode === id ? "bg-ink text-white shadow-xs" : "text-ink-muted hover:text-ink",
+                      )}
+                      aria-pressed={viewMode === id}
+                      onClick={() => switchViewMode(id)}
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden />
+                      <span className="hidden md:inline">{label}</span>
+                    </button>
+                  ))}
+                </div>
+                {viewMode === "table" ? (
+                  <>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button type="button" variant="outline" className="h-10 gap-2 rounded-full" aria-label="Row density">
+                          <TableProperties className="h-4 w-4" aria-hidden />
+                          <span className="hidden sm:inline">{density === "compact" ? "Compact" : "Comfy"}</span>
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuLabel className="text-xs">Row density</DropdownMenuLabel>
+                        <DropdownMenuRadioGroup value={density} onValueChange={(v) => updateDensity(v as "default" | "compact")}>
+                          <DropdownMenuRadioItem value="default">Comfy</DropdownMenuRadioItem>
+                          <DropdownMenuRadioItem value="compact">Compact</DropdownMenuRadioItem>
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button type="button" variant="outline" className="h-10 gap-2 rounded-full" aria-label="Choose columns">
+                          <Columns3 className="h-4 w-4" aria-hidden />
+                          <span className="hidden sm:inline">Columns</span>
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="max-h-72 overflow-y-auto scroll-slim">
+                        <DropdownMenuLabel className="text-xs">Visible columns</DropdownMenuLabel>
+                        {availableColumns.map((c) => (
+                          <DropdownMenuCheckboxItem
+                            key={c.id}
+                            checked={columns.includes(c.id)}
+                            onCheckedChange={() => toggleColumn(c.id)}
+                            disabled={c.core && c.id === "name"}
+                            onSelect={(e) => e.preventDefault()}
+                            aria-label={`${columns.includes(c.id) ? "Hide" : "Show"} ${c.label} column`}
+                          >
+                            {c.label}
+                          </DropdownMenuCheckboxItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10 gap-2 rounded-full"
+                  onClick={() => setSaveOpen(true)}
+                  aria-label="Save current view as a smart list"
+                >
+                  <BookmarkPlus className="h-4 w-4" aria-hidden />
+                  <span className="hidden sm:inline">Save view</span>
+                </Button>
+              </div>
+              {sanitized ? (
+                <FilterChips filters={sanitized} options={filterOptions} onChange={setFilters} />
+              ) : null}
+            </div>
+
+            <div className="flex items-baseline justify-between gap-3 px-1">
+              <p className="text-xs text-ink-muted">
+                <span className="font-display text-sm font-semibold tabular-nums text-ink">{total}</span>{" "}
+                {total === 1 ? "person" : "people"}
+                {search ? ` · matching “${search}”` : ""}
+                {sanitized ? " · filtered" : ""}
+                {listQ.isFetching ? <span className="ml-2">updating…</span> : null}
+              </p>
+              <p className="hidden text-xs text-ink-muted sm:block">Counts cover {scopeLabel}</p>
+            </div>
+
+            <div className="min-h-[420px] flex-1">
+              {viewMode === "cards" ? (
+                <CrmCards
+                  rows={rows}
+                  totalCount={total}
+                  isLoading={listQ.isLoading}
+                  isFetchingNextPage={listQ.isFetchingNextPage}
+                  hasNextPage={listQ.hasNextPage}
+                  error={listQ.error}
+                  hasNarrowing={Boolean(search || sanitized)}
+                  selection={canBulk ? selectedIds : null}
+                  onToggleRow={toggleRow}
+                  onRowOpen={(row) => openProfile(row.id)}
+                  onLoadMore={() => void listQ.fetchNextPage()}
+                  onClearNarrowing={() => {
+                    setSearchText("");
+                    setFilters(null);
+                  }}
+                  emptyAction={
+                    canCreate ? (
+                      <Button type="button" onClick={() => { setFormMode("add"); setAddOpen(true); }}>
+                        <Plus className="h-4 w-4" /> Add person
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ) : viewMode === "board" ? (
+                <CrmBoard
+                  rows={rows}
+                  stageCounts={stageCounts}
+                  canDrag={canEditPeople}
+                  isLoading={listQ.isLoading}
+                  totalCount={total}
+                  onMovePerson={movePerson}
+                  isMoving={movingId !== null}
+                  onRowOpen={(row) => openProfile(row.id)}
+                />
+              ) : (
+                <CrmTable
+                  rows={rows}
+                  density={density}
+                  columns={columns}
+                  columnLabels={columnLabels}
+                  customDefs={cfDefs}
+                  sort={sort}
+                  dir={dir}
+                  totalCount={total}
+                  isLoading={listQ.isLoading}
+                  isFetchingNextPage={listQ.isFetchingNextPage}
+                  hasNextPage={listQ.hasNextPage}
+                  error={listQ.error}
+                  hasNarrowing={Boolean(search || sanitized)}
+                  selection={canBulk ? selectedIds : null}
+                  onToggleRow={toggleRow}
+                  onToggleAll={toggleAll}
+                  onSortChange={onSortChange}
+                  onRowOpen={(row) => openProfile(row.id)}
+                  onLoadMore={() => void listQ.fetchNextPage()}
+                  onClearNarrowing={() => {
+                    setSearchText("");
+                    setFilters(null);
+                  }}
+                  emptyAction={
+                    canCreate ? (
+                      <Button type="button" onClick={() => { setFormMode("add"); setAddOpen(true); }}>
+                        <Plus className="h-4 w-4" /> Add person
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              )}
+            </div>
+
+            {canBulk && selectedCount > 0 && !listQ.isLoading ? (
+              <CrmBulkBar
+                selectedCount={selectedCount}
+                totalMatching={total}
+                allMatching={allMatching}
+                options={filterOptions}
+                canTags={canTags}
+                canGroups={canGroups}
+                canArchive={canArchive}
+                selectedIds={[...selectedIds]}
+                canMessage={canMessage}
+                onSelectAllMatching={selectAllMatching}
+                onRun={runBulk}
+                onExport={() => void exportSelection()}
+                onMessage={(ids) => setMessageIds(ids)}
+                onDone={clearSelection}
+              />
+            ) : null}
           </TabsContent>
 
           {/* ── Follow-ups tab — rule-based suggestions + my open tasks ── */}
@@ -664,16 +1023,8 @@ export function PeopleCrm({
             </TabsContent>
           ) : null}
         </Tabs>
-
-        {/* Phase 4 peek drawer — the SAME profile components in a Sheet */}
-        <PersonPeekDrawer
-          personId={drawerRow?.id ?? null}
-          onClose={() => setDrawerRow(null)}
-          onOpenFull={(id) => openProfile(id)}
-          perms={profilePerms}
-          rowName={drawerRow ? `${drawerRow.firstName} ${drawerRow.lastName}` : null}
-          rowPhoto={drawerRow?.photoUrl ?? null}
-        />
+          </div>
+        </div>
 
         <SaveViewDialog
           open={saveOpen}
