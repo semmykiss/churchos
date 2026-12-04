@@ -32,7 +32,7 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  CalendarRange, Church, HandCoins, LayoutDashboard, LogOut, MapPin, Menu,
+  CalendarRange, Church, HandCoins, KeyRound, LayoutDashboard, LogOut, MapPin, Menu,
   QrCode, Search, Settings, UserRound, Users, ChevronDown,
 } from "lucide-react";
 import { QrScanDialog } from "@/components/app/events/qr";
@@ -366,6 +366,9 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onClick={() => setProfileOpen(true)} className="rounded-xl">
                       <UserRound className="h-4 w-4" aria-hidden /> My profile
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setProfileOpen(true)} className="rounded-xl">
+                      <KeyRound className="h-4 w-4" aria-hidden /> Change password
                     </DropdownMenuItem>
                     {canDo(user, "admin.view") ? (
                       <DropdownMenuItem onClick={() => onNavigate("admin")} className="rounded-xl">

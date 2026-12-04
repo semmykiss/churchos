@@ -1,5 +1,7 @@
+import { createHash, randomBytes } from "crypto";
 import { db } from "@/server/db";
 import { audit, j } from "@/server/audit";
+import { deliverEmail, emailActive } from "@/server/services/integrations";
 import { badRequest, notFound, forbidden } from "@/server/http";
 import { PERMISSIONS, can, type SessionUser } from "@/server/permissions";
 import { resolveOrgLogoUrl } from "@/server/services/documents";
@@ -112,6 +114,72 @@ export async function auditLog(user: SessionUser, q: { page?: number; action?: s
       after: safeJson(r.after),
       ip: r.ip,
     })),
+  };
+}
+
+// ── admin-initiated password reset ──────────────────────────────────────────
+
+/**
+ * Issue a single-use, 15-minute password-reset link for another user in the
+ * same church. The reset itself goes through the SAME public token flow as
+ * "forgot password", so the admin never sees or chooses the new password.
+ * Tenant scoped: a target must have an active membership in this org.
+ */
+export async function adminResetPassword(
+  user: SessionUser,
+  userId: string,
+  origin: string,
+  meta: { ip?: string; userAgent?: string },
+) {
+  if (!can(user, "admin.manage")) throw forbidden("Resetting passwords requires admin.manage.");
+  const target = await db.user.findUnique({
+    where: { id: userId },
+    select: { id: true, email: true, name: true, status: true },
+  });
+  if (!target) throw notFound("User not found.");
+  const membership = await db.membership.findFirst({ where: { userId, orgId: user.orgId } });
+  if (!membership) throw notFound("That user does not belong to your church.");
+
+  const token = randomBytes(32).toString("hex");
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const expiresAt = new Date(Date.now() + 15 * 60_000);
+  await db.authToken.create({
+    data: { userId, purpose: "password_reset", tokenHash, expiresAt },
+  });
+  const link = `${origin.replace(/\/$/, "")}/?reset=${token}`;
+
+  let emailed = false;
+  let emailError: string | null = null;
+  if (await emailActive(user.orgId)) {
+    const displayName = target.name || target.email;
+    const result = await deliverEmail(
+      user.orgId,
+      target.email,
+      "Reset your ChurchOS password",
+      `Hello ${displayName},\n\nAn administrator requested a password reset for your ChurchOS account. Open this link within 15 minutes to choose a new password:\n\n${link}\n\nIf you didn't expect this, you can ignore the message — your password has not changed.`,
+      `<p>Hello ${displayName},</p><p>An administrator requested a password reset for your ChurchOS account. <a href="${link}">Choose a new password</a> within 15 minutes.</p><p>If you didn't expect this, you can ignore this message — your password has not changed.</p>`,
+    );
+    emailed = result.ok;
+    emailError = result.error ?? null;
+  }
+
+  await audit({
+    orgId: user.orgId,
+    actor: user,
+    action: "admin.password_reset",
+    entityType: "user",
+    entityId: userId,
+    after: { email: target.email, emailed, expiresAt: expiresAt.toISOString() },
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  return {
+    ok: true,
+    link,
+    emailed,
+    emailError: emailed ? null : emailError,
+    email: target.email,
+    expiresAt: expiresAt.toISOString(),
   };
 }
 

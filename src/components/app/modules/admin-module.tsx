@@ -21,7 +21,7 @@ import { toast } from "sonner";
 import {
   Video,
   BarChart3, Bot, BookOpen, Building2, CalendarDays, Check, ChevronDown, ChevronRight, Eye, GitBranch, HandCoins,
-  HandHeart, HeartHandshake, Landmark, LayoutDashboard, Lock, Mail, Megaphone, MessageCircle,
+  HandHeart, HeartHandshake, KeyRound, Landmark, LayoutDashboard, Lock, Mail, Megaphone, MessageCircle,
   MessageSquare, Plus, Pencil, Copy, ScanLine, Send, Settings, Sparkles, Trash2, RotateCcw, Save,
   ShieldCheck, Upload, UserPlus, Users as UsersIcon, UsersRound, UserRound, Workflow,
 } from "lucide-react";
@@ -951,6 +951,11 @@ function UsersTab({ user }: { user: SessionUser }) {
   const [debounced, setDebounced] = useState("");
   const [rolesFor, setRolesFor] = useState<MemberRow | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [resetFor, setResetFor] = useState<MemberRow | null>(null);
+  const [resetResult, setResetResult] = useState<{
+    link: string; emailed: boolean; email: string; expiresAt: string; emailError: string | null;
+  } | null>(null);
+  const [resetBusy, setResetBusy] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search), 300);
@@ -1050,6 +1055,13 @@ function UsersTab({ user }: { user: SessionUser }) {
                           <Button variant="outline" size="sm" disabled={!canManage} onClick={() => setRolesFor(m)}>
                             <ShieldCheck /> Roles
                           </Button>
+                          <Button
+                            variant="outline" size="sm" disabled={!canManage}
+                            aria-label={`Reset password for ${m.name}`}
+                            onClick={() => { setResetResult(null); setResetFor(m); }}
+                          >
+                            <KeyRound /> Reset password
+                          </Button>
                           {m.status === "active" ? (
                             <AlertDialog>
                               <AlertDialogTrigger asChild>
@@ -1105,6 +1117,56 @@ function UsersTab({ user }: { user: SessionUser }) {
           onCreated={() => { setAddOpen(false); invalidate(); refreshSession(); }}
         />
       ) : null}
+
+      <Dialog open={!!resetFor} onOpenChange={(v) => { if (!v) { setResetFor(null); setResetResult(null); } }}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Reset password for {resetFor?.name}</DialogTitle>
+            <DialogDescription>
+              We&apos;ll create a single-use link valid for 15 minutes and email it to {resetFor?.email} when
+              SMTP is configured. You can also copy the link and share it yourself.
+            </DialogDescription>
+          </DialogHeader>
+          {resetResult ? (
+            <div className="space-y-3">
+              <Badge variant="outline" className={cn("border-transparent", resetResult.emailed ? "bg-success-bg text-success" : "bg-warning-bg text-warning")}>
+                {resetResult.emailed ? "Link emailed" : "Email not configured — copy the link"}
+              </Badge>
+              <code className="block break-all rounded-lg border border-border bg-surface-sunken p-3 text-xs text-ink">{resetResult.link}</code>
+              <p className="text-xs text-ink-muted">
+                Expires {fmtDateTime(resetResult.expiresAt)}. Anyone with this link can set a new password — share it securely.
+              </p>
+              <Button variant="outline" onClick={() => { void navigator.clipboard.writeText(resetResult.link); toast.success("Reset link copied."); }}>
+                <Copy className="h-4 w-4" aria-hidden /> Copy reset link
+              </Button>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setResetFor(null); setResetResult(null); }}>Cancel</Button>
+            {resetResult ? (
+              <Button onClick={() => { setResetFor(null); setResetResult(null); }}>Done</Button>
+            ) : (
+              <Button
+                disabled={resetBusy}
+                onClick={() => void (async () => {
+                  if (!resetFor) return;
+                  setResetBusy(true);
+                  try {
+                    const r = await api.post<{
+                      link: string; emailed: boolean; email: string; expiresAt: string; emailError: string | null;
+                    }>(`/admin/users/${resetFor.userId}/reset-password`, {});
+                    setResetResult(r);
+                    toast.success(r.emailed ? "Reset link emailed." : "Reset link created — copy it below.");
+                  } catch (e) { toast.error(e instanceof Error ? e.message : "Could not create a reset link."); }
+                  finally { setResetBusy(false); }
+                })()}
+              >
+                <KeyRound className="h-4 w-4" aria-hidden /> {resetBusy ? "Creating…" : "Create reset link"}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

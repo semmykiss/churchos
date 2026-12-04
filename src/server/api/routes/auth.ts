@@ -57,7 +57,7 @@ function rateLimited(key: string, max = 5, windowMs = 15 * 60 * 1000): boolean {
 }
 
 /** Create a single-use token for a user; returns the raw token. */
-async function createAuthToken(userId: string, purpose: "magic_login" | "password_reset"): Promise<string> {
+export async function createAuthToken(userId: string, purpose: "magic_login" | "password_reset"): Promise<string> {
   const token = randomBytes(32).toString("hex");
   await db.authToken.create({
     data: {

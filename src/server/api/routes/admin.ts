@@ -22,6 +22,15 @@ export function registerAdminRoutes() {
     handler: async (ctx) => admin.setupStatus(ctx.user!),
   });
 
+  // Admin issues a one-time reset link (and emails it when SMTP is configured).
+  route({
+    method: "POST", pattern: "admin/users/:userId/reset-password", permission: "admin.manage",
+    handler: async (ctx) => admin.adminResetPassword(
+      ctx.user!, ctx.params.userId, new URL(ctx.req.url).origin,
+      { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined },
+    ),
+  });
+
   route({
     method: "GET", pattern: "audit-log", permission: "audit.view",
     handler: async (ctx) =>
