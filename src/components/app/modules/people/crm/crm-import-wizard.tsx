@@ -151,7 +151,7 @@ export function ImportWizard({ open, onClose }: { open: boolean; onClose: () => 
     if (!jobId) return;
     setBusy(true);
     try {
-      const res = await api.post<StageResponse>(`/people/import/${jobId}/mapping`, { mapping, actions: actions ?? {} });
+      const res = await api.put<StageResponse>(`/people/import/${jobId}/mapping`, { mapping, actions: actions ?? {} });
       setStats(res.stats);
       const pv = await api.get<{ rows: ImportPreviewRow[] }>(`/people/import/${jobId}/preview?limit=300`);
       setPreview(pv.rows);
