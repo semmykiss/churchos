@@ -343,7 +343,7 @@ export function ImportWizard({ open, onClose }: { open: boolean; onClose: () => 
                 </div>
               </div>
 
-              <ScrollArea className="max-h-72 rounded-lg border">
+              <ScrollArea className="h-72 rounded-lg border">
                 <table className="w-full text-sm">
                   <thead className="sticky top-0 bg-surface-sunken text-left text-xs uppercase tracking-wide text-muted-foreground">
                     <tr><th className="px-3 py-2">File column</th><th className="px-3 py-2">Sample</th><th className="px-3 py-2">Maps to</th></tr>
@@ -387,7 +387,7 @@ export function ImportWizard({ open, onClose }: { open: boolean; onClose: () => 
           {step === "review" && preview ? (
             <div className="space-y-4">
               <DryRunSummary stats={stats} counts={reviewCounts} />
-              <ScrollArea className="max-h-80 rounded-lg border">
+              <ScrollArea className="h-80 rounded-lg border">
                 <table className="w-full text-sm">
                   <thead className="sticky top-0 bg-surface-sunken text-left text-xs uppercase tracking-wide text-muted-foreground">
                     <tr>
