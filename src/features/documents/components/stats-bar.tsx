@@ -35,9 +35,9 @@ export function StatsBar({ stats, isAdmin }: { stats: DocumentsStats; isAdmin: b
           <Progress value={usedPct} aria-label={`Storage ${usedPct}% of quota`} className="h-1.5" />
         </CardContent>
       </Card>
-      <StatCard label="Uploaded this month" value={stats.uploadsThisMonth} icon={UploadCloud} tone="positive" />
-      <StatCard label="Pending review" value={stats.pendingReview} icon={Clock3} tone={stats.pendingReview > 0 ? "warning" : "default"} />
-      <StatCard label="Expiring soon" value={stats.expiringSoon} icon={CalendarClock} sub="within 30 days" tone={stats.expiringSoon > 0 ? "violet" : "default"} />
+      <StatCard label="New uploads" value={stats.uploadsThisMonth} icon={UploadCloud} tone="positive" sub="this month" />
+      <StatCard label="Awaiting review" value={stats.pendingReview} icon={Clock3} tone={stats.pendingReview > 0 ? "warning" : "default"} sub="approval queue" />
+      <StatCard label="Expiring" value={stats.expiringSoon} icon={CalendarClock} sub="within 30 days" tone={stats.expiringSoon > 0 ? "violet" : "default"} />
       {isAdmin && (stats.infectedCount > 0 || stats.trashCount > 0) ? (
         <>
           {stats.infectedCount > 0 ? (
@@ -66,7 +66,7 @@ export function SandboxNotice({ matrix }: { matrix: { label: string; description
   if (process.env.NODE_ENV === "production") return null;
   if (!matrix.length) return null;
   return (
-    <details className="rounded-lg border border-info/20 bg-info-bg/60 px-4 py-2.5 text-xs text-ink-secondary open:pb-3">
+    <details className="rounded-lg border border-info/15 bg-info-bg/40 px-3 py-1.5 text-xs text-ink-secondary open:pb-3">
       <summary className="cursor-pointer select-none font-medium text-info">Sandbox mode — who can see which access level?</summary>
       <ul className="mt-2 space-y-1">
         {matrix.map((m) => (

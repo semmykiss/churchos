@@ -10,7 +10,6 @@ import dynamic from "next/dynamic";
 import { toast } from "sonner";
 import { PageHeader, EmptyState, LoadingBlock, ErrorBlock } from "@/components/app/shared";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Pagination, PaginationContent, PaginationItem, PaginationLink, PaginationNext, PaginationPrevious } from "@/components/ui/pagination";
 import { useDocuments, useFolders } from "../hooks/use-documents";
@@ -176,36 +175,27 @@ export default function DocumentsModule({ user }: { user: SessionUser }) {
         title={STRINGS.moduleTitle}
         description={STRINGS.moduleDescription}
         actions={
-          <>
-            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setCommandOpen(true)}>
-              <Search className="h-4 w-4" aria-hidden /> Search
-              <kbd className="ml-1 hidden rounded border bg-muted px-1 font-mono text-[10px] text-ink-muted sm:inline">⌘K</kbd>
-            </Button>
+          // Secondary actions stay reachable; the toolbar below is now the
+          // single place for search and upload — no duplicated controls.
+          <div className="flex items-center gap-1.5">
             {canAudit ? (
-              <Button
-                variant="outline" size="sm" className="gap-1.5"
-                onClick={() => void downloadBinary("/documents/export").catch((e) => toast.error(e.message))}
-              >
-                <Download className="h-4 w-4" aria-hidden /> Export
+              <Button variant="outline" size="icon" className="h-10 w-10 lg:h-9 lg:w-9" title="Export library" aria-label="Export library"
+                onClick={() => void downloadBinary("/documents/export").catch((e) => toast.error(e.message))}>
+                <Download className="h-4 w-4" aria-hidden />
               </Button>
             ) : null}
             {canTrash ? (
-              <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setTrashOpen(true)}>
-                <Trash2 className="h-4 w-4" aria-hidden /> {STRINGS.trash}
-                {stats?.trashCount ? <Badge variant="secondary" className="ml-0.5 h-4 px-1.5 text-[10px]">{stats.trashCount}</Badge> : null}
+              <Button variant="outline" size="icon" className="relative h-10 w-10 lg:h-9 lg:w-9" title={STRINGS.trash} aria-label={STRINGS.trash} onClick={() => setTrashOpen(true)}>
+                <Trash2 className="h-4 w-4" aria-hidden />
+                {stats?.trashCount ? <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-danger px-1 text-[10px] font-semibold text-white">{stats.trashCount}</span> : null}
               </Button>
             ) : null}
             {canSettings ? (
-              <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setSettingsOpen(true)}>
-                <Settings className="h-4 w-4" aria-hidden /> {STRINGS.settings}
+              <Button variant="outline" size="icon" className="h-10 w-10 lg:h-9 lg:w-9" title={STRINGS.settings} aria-label={STRINGS.settings} onClick={() => setSettingsOpen(true)}>
+                <Settings className="h-4 w-4" aria-hidden />
               </Button>
             ) : null}
-            {canUpload ? (
-              <Button size="sm" className="gap-1.5" onClick={() => setUploadOpen(true)}>
-                + {STRINGS.upload}
-              </Button>
-            ) : null}
-          </>
+          </div>
         }
       />
 

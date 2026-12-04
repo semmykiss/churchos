@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Room, RoomEvent, Track, TrackPublication, type RemoteParticipant } from "livekit-client";
 import { api } from "@/lib/api";
+import { toast } from "sonner";
 import type { MeetingDetailDTO, MeetingChatMessageDTO } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,8 +41,10 @@ interface Tile {
   isHost: boolean;
   camPub: TrackPublication | undefined;
   micPub: TrackPublication | undefined;
+  screenPub: TrackPublication | undefined;
   isLocal: boolean;
   speaking: boolean;
+  handRaised: boolean;
 }
 
 export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, onClosed, guestMode = false }: Props) {
@@ -56,6 +59,8 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
   const [camOn, setCamOn] = useState(true);
   const [sharing, setSharing] = useState(false);
   const [handRaised, setHandRaised] = useState(false);
+  const [hands, setHands] = useState<Record<string, boolean>>({});
+  const handsRef = useRef<Record<string, boolean>>({});
   const [view, setView] = useState<"gallery" | "speaker">("gallery");
   const [showChat, setShowChat] = useState(false);
   const [showParticipants, setShowParticipants] = useState(false);
@@ -103,8 +108,10 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
       isHost,
       camPub: room.localParticipant.getTrackPublication(Track.Source.Camera),
       micPub: room.localParticipant.getTrackPublication(Track.Source.Microphone),
+      screenPub: room.localParticipant.getTrackPublication(Track.Source.ScreenShare),
       isLocal: true,
       speaking: spk === room.localParticipant.identity,
+      handRaised: handsRef.current[room.localParticipant.identity] === true,
     };
     const remotes: Tile[] = [...room.remoteParticipants.values()].map((p: RemoteParticipant) => ({
       identity: p.identity,
@@ -112,11 +119,19 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
       isHost: false,
       camPub: p.getTrackPublication(Track.Source.Camera),
       micPub: p.getTrackPublication(Track.Source.Microphone),
+      screenPub: p.getTrackPublication(Track.Source.ScreenShare),
       isLocal: false,
       speaking: spk === p.identity,
+      handRaised: handsRef.current[p.identity] === true,
     }));
     setTiles([local, ...remotes]);
   }, [isHost]);
+
+  // Keep tile badges in sync with the shared hand state.
+  useEffect(() => {
+    if (roomRef.current) refresh(roomRef.current, speakingId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hands]);
 
   // ── connect ────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -126,12 +141,23 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
     const refreshNow = () => refresh(room, speakingId);
     const onDC = (payload: Uint8Array) => {
       try {
-        const evt = JSON.parse(new TextDecoder().decode(payload)) as { type: string; msg?: MeetingChatMessageDTO; name?: string };
+        const evt = JSON.parse(new TextDecoder().decode(payload)) as {
+          type: string; msg?: MeetingChatMessageDTO; name?: string; identity?: string; raised?: boolean;
+        };
         if (evt.type === "chat" && evt.msg) {
           setChat((c) => (c.some((m) => m.id === evt.msg!.id) ? c : [...c, evt.msg!]));
         }
         if (evt.type === "hand" && evt.name) {
-          setChat((c) => [...c, { id: `hand-${Date.now()}`, senderName: evt.name ?? "", kind: "system", body: "raised a hand", createdAt: new Date().toISOString(), mine: false }]);
+          const key = evt.identity || evt.name;
+          const raised = evt.raised !== false;
+          handsRef.current = { ...handsRef.current, [key]: raised };
+          setHands(handsRef.current);
+          setChat((c) => [...c, {
+            id: `hand-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            senderName: evt.name ?? "", kind: "system",
+            body: raised ? "raised a hand" : "lowered a hand",
+            createdAt: new Date().toISOString(), mine: false,
+          }]);
         }
       } catch {
         /* ignore malformed frames */
@@ -208,18 +234,26 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
   const toggleShare = async () => {
     if (!local) return;
     try {
-      await local.setScreenShareEnabled(!sharing);
-      setSharing(!sharing);
-    } catch {
-      /* permission denied */
+      const publication = await local.setScreenShareEnabled(!sharing);
+      setSharing(!!publication);
+      if (roomRef.current) refresh(roomRef.current, speakingId);
+    } catch (e) {
+      // Screen capture is a user gesture + browser permission; never fail silently.
+      toast.error(e instanceof Error ? e.message : "Screen sharing could not start. Check browser permission and supported browsers.");
     }
   };
   const raiseHand = () => {
     if (!local) return;
     const next = !handRaised;
     setHandRaised(next);
+    const identity = local.identity;
+    handsRef.current = { ...handsRef.current, [identity]: next };
+    setHands(handsRef.current);
     const enc = new TextEncoder();
-    void local.publishData(enc.encode(JSON.stringify({ type: "hand", name: local.name || "You" })), { reliable: true });
+    void local.publishData(
+      enc.encode(JSON.stringify({ type: "hand", name: local.name || "You", identity, raised: next })),
+      { reliable: true },
+    );
   };
   const leave = async () => {
     await roomRef.current?.disconnect();
@@ -271,18 +305,21 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
   function VideoTile({ tile, localMicOn }: { tile: Tile; localMicOn: boolean }) {
     const videoRef = useRef<HTMLVideoElement | null>(null);
     const audioRef = useRef<HTMLAudioElement | null>(null);
-    const camOnTile = !!tile.camPub && !tile.camPub.isMuted;
+    const screenOn = !!tile.screenPub && !tile.screenPub.isMuted && !!tile.screenPub.track;
+    const camOnTile = !!tile.camPub && !tile.camPub.isMuted && !!tile.camPub.track;
+    const videoOn = screenOn || camOnTile;
     const micMuted = tile.isLocal ? !localMicOn : tile.micPub ? tile.micPub.isMuted : true;
 
     useEffect(() => {
       const el = videoRef.current;
-      const track = tile.camPub?.track;
-      if (!el || !track || !camOnTile) return;
+      // A shared screen takes priority over the camera so everyone can see it.
+      const track = screenOn ? tile.screenPub?.track : tile.camPub?.track;
+      if (!el || !track || !videoOn) return;
       void track.attach(el);
       return () => {
         track.detach(el);
       };
-    }, [tile.camPub, camOnTile]);
+    }, [tile.camPub, tile.screenPub, screenOn, videoOn]);
 
     useEffect(() => {
       const el = audioRef.current;
@@ -301,17 +338,28 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
           tile.speaking ? "border-primary ring-2 ring-primary/60" : "border-white/10",
         )}
       >
-        <video ref={videoRef} className={cn("h-full w-full object-cover", camOnTile ? "" : "hidden")} muted={tile.isLocal} autoPlay playsInline />
-        {!camOnTile ? (
+        <video ref={videoRef} className={cn("h-full w-full", screenOn ? "object-contain" : "object-cover", videoOn ? "" : "hidden")} muted={tile.isLocal} autoPlay playsInline />
+        {!videoOn ? (
           <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary/80 text-lg font-semibold text-primary-foreground">
             {(tile.name || "?").slice(0, 2).toUpperCase()}
           </span>
         ) : null}
         {!tile.isLocal && tile.micPub?.track ? <audio ref={audioRef} autoPlay className="hidden" /> : null}
+        {screenOn ? (
+          <span className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-sky-500/90 px-2 py-1 text-[10px] font-semibold text-white">
+            <MonitorUp className="h-3 w-3" aria-hidden /> Sharing screen
+          </span>
+        ) : null}
+        {tile.handRaised ? (
+          <span className={cn("absolute right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-full bg-amber-400 text-slate-900 shadow-lg", screenOn ? "top-11" : "top-1.5")} title={`${tile.name} has a question`} aria-label="Hand raised">
+            <Hand className="h-4 w-4" aria-hidden />
+          </span>
+        ) : null}
         <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1.5 rounded-md bg-black/60 px-2 py-1 text-[11px] text-white">
           {tile.isHost ? <Crown className="h-3 w-3 text-amber-400" aria-hidden /> : null}
           <span className="max-w-40 truncate">{tile.name || tile.identity}</span>
           {micMuted ? <MicOff className="h-3 w-3 text-red-400" aria-hidden /> : null}
+          {tile.handRaised ? <Hand className="h-3 w-3 text-amber-400" aria-hidden /> : null}
         </div>
       </div>
     );
