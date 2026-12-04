@@ -51,9 +51,9 @@ import { fmtDate } from "@/lib/types";
 const SELECT_W = 44;
 const ACTIONS_W = 52;
 const HEADER_H = 40;
-const ROW_H = { default: 60, compact: 44 } as const;
+const ROW_H = { default: 56, compact: 44 } as const;
 /** Same horizontal padding for EVERY header and body cell. */
-const CELL_X = "px-4";
+const CELL_X = "px-3";
 
 const SHADOW_L = "shadow-[8px_0_8px_-8px_rgb(0_0_0/0.2)]";
 const SHADOW_R = "shadow-[-8px_0_8px_-8px_rgb(0_0_0/0.2)]";
@@ -68,16 +68,16 @@ interface ColSpec {
 
 /** ONE definition of width + alignment, used by header, body and skeleton. */
 const COLS: Record<CrmColumnId, ColSpec> = {
-  name: { min: 220, fr: 1.6 },
-  contact: { min: 230, fr: 1.4 },
-  household: { min: 170, fr: 1.1 },
-  stage: { min: 124 },
-  groups: { min: 150, fr: 1 },
-  lastSeen: { min: 128 },
-  age: { min: 72, align: "end" },
-  campus: { min: 150, fr: 1 },
+  name: { min: 168, fr: 2 },
+  contact: { min: 148, fr: 1.8 },
+  household: { min: 118, fr: 1.3 },
+  stage: { min: 92 },
+  groups: { min: 104, fr: 1.1 },
+  lastSeen: { min: 104, fr: 0.9 },
+  age: { min: 56, align: "end" },
+  campus: { min: 108, fr: 1 },
 };
-const CUSTOM_COL: ColSpec = { min: 140, fr: 1 };
+const CUSTOM_COL: ColSpec = { min: 116, fr: 1 };
 
 function specFor(c: string): ColSpec {
   if (isCustomColumnId(c)) return CUSTOM_COL;
@@ -676,7 +676,7 @@ function CrmTableInner(props: CrmTableProps) {
           aria-label="People directory"
           aria-rowcount={Math.max(totalCount, rows.length) + 1}
           aria-busy={isLoading}
-          className="scroll-slim relative min-h-[360px] flex-1 overflow-auto max-h-[calc(100dvh-var(--people-table-offset,228px))]"
+          className="scroll-slim relative min-h-[240px] flex-1 overflow-auto max-h-[calc(100dvh-var(--people-table-offset,228px))]"
         >
           {/* ── sticky header: SOLID background so pinned cells never show scrolled content ── */}
           <div

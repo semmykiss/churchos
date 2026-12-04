@@ -125,10 +125,12 @@ export function PeopleCrm({
   const [filters, setFilters] = useState<FilterGroup | null>(null);
   const [sort, setSort] = useState("name");
   const [dir, setDir] = useState<"asc" | "desc">("asc");
-  const [density, setDensity] = useState<"default" | "compact">(prefs.density ?? "default");
-  const [columns, setColumns] = useState<string[]>(
-    prefs.columns?.filter((c) => CRM_COLUMNS.some((x) => x.id === c) || isCustomColumnId(c)) ?? [...DEFAULT_COLUMNS]
-  );
+  const [density, setDensity] = useState<"default" | "compact">(prefs.density ?? "compact");
+  const [columns, setColumns] = useState<string[]>(() => {
+    const saved = prefs.columns?.filter((c) => CRM_COLUMNS.some((x) => x.id === c) || isCustomColumnId(c)) ?? [];
+    // Legacy "everything on" preferences are migrated in parsePeopleCrmPrefs.
+    return saved.length ? saved : [...DEFAULT_COLUMNS];
+  });
   const [addOpen, setAddOpen] = useState(false);
   const [formMode, setFormMode] = useState<"add" | "visitor">("add");
   const [importOpen, setImportOpen] = useState(false); // Phase 7
@@ -385,7 +387,7 @@ export function PeopleCrm({
 
   const switchViewMode = useCallback((m: CrmViewMode) => {
     setViewMode(m);
-    void savePeopleCrmPrefs({ viewMode: m });
+    void savePeopleCrmPrefs({ viewMode: m, viewModeVersion: 2 });
   }, []);
 
   const updateDensity = (d: "default" | "compact") => {
@@ -417,7 +419,7 @@ export function PeopleCrm({
       } else {
         next = availableColumns.filter((c) => prev.includes(c.id) || c.id === id).map((c) => c.id);
       }
-      void savePeopleCrmPrefs({ columns: next });
+      void savePeopleCrmPrefs({ columns: next, columnsVersion: 2 });
       return next;
     });
   };
@@ -440,7 +442,7 @@ export function PeopleCrm({
     }
     const mode = v.viewType ?? "table";
     setViewMode(mode);
-    void savePeopleCrmPrefs({ viewMode: mode });
+    void savePeopleCrmPrefs({ viewMode: mode, viewModeVersion: 2 });
     clearSelection();
     setTab("people");
   }, [clearSelection, availableColumns]);
@@ -571,7 +573,7 @@ export function PeopleCrm({
             </div>
 
             {insightsQ.data ? (
-              <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-3 xl:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
                 {INSIGHT_PRESETS.map((preset) => {
                   const Icon = preset.icon;
                   const tone =
@@ -584,7 +586,7 @@ export function PeopleCrm({
                       key={preset.key}
                       type="button"
                       onClick={() => onPreset(preset)}
-                      className="group bg-surface px-3.5 py-2.5 text-left transition-colors hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="group rounded-xl border border-border bg-surface px-3.5 py-2.5 text-left transition-colors hover:border-border-strong hover:bg-surface-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     >
                       <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
                         <Icon className={cn("h-3 w-3", tone)} aria-hidden />
@@ -607,7 +609,7 @@ export function PeopleCrm({
         </header>
 
         <div className="flex min-h-0 items-start gap-5">
-          <aside className="sticky top-4 hidden w-56 shrink-0 lg:block">
+          <aside className="sticky top-20 hidden w-56 shrink-0 xl:block">
             <nav aria-label="People sections" className="rounded-2xl border border-border bg-surface p-1.5 shadow-xs">
               {railGroups.map((group) => (
                 <div key={group.label} className="py-1 first:pt-0 last:pb-0">
@@ -652,7 +654,7 @@ export function PeopleCrm({
           </aside>
 
           <div className="min-w-0 flex-1">
-            <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 lg:hidden" role="group" aria-label="People sections">
+            <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 xl:hidden" role="group" aria-label="People sections">
               {railFlat.map((item) => {
                 const Icon = item.icon;
                 const active = tab === item.key;
@@ -688,15 +690,15 @@ export function PeopleCrm({
           {/* ── People tab ── */}
           <TabsContent value="people" className="mt-4 flex min-h-0 flex-col gap-4 outline-none">
             {/* Toolbar — search, filters, view switcher, column controls */}
-            <div className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-2.5 shadow-xs">
+            <div className="sticky top-20 z-30 flex flex-col gap-3 rounded-2xl border border-border bg-surface/95 p-2.5 shadow-xs backdrop-blur">
               <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-52 flex-1">
+                <div className="relative min-w-44 flex-1">
                   <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" aria-hidden />
                   <Input
                     ref={searchRef}
                     value={searchText}
                     onChange={(e) => setSearchText(e.target.value)}
-                    placeholder="Search name, phone, email, household or tag…"
+                    placeholder="Search name, email or phone…"
                     aria-label="Search people"
                     className="h-10 rounded-full border-transparent bg-surface-sunken pl-10 shadow-none focus-visible:bg-surface"
                   />
@@ -749,7 +751,7 @@ export function PeopleCrm({
                       <DropdownMenuTrigger asChild>
                         <Button type="button" variant="outline" className="h-10 gap-2 rounded-full" aria-label="Row density">
                           <TableProperties className="h-4 w-4" aria-hidden />
-                          <span className="hidden sm:inline">{density === "compact" ? "Compact" : "Comfy"}</span>
+                          <span className="hidden 2xl:inline">{density === "compact" ? "Compact" : "Comfy"}</span>
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
@@ -764,7 +766,7 @@ export function PeopleCrm({
                       <DropdownMenuTrigger asChild>
                         <Button type="button" variant="outline" className="h-10 gap-2 rounded-full" aria-label="Choose columns">
                           <Columns3 className="h-4 w-4" aria-hidden />
-                          <span className="hidden sm:inline">Columns</span>
+                          <span className="hidden 2xl:inline">Columns</span>
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="max-h-72 overflow-y-auto scroll-slim">

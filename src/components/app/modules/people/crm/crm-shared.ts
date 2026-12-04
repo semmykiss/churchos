@@ -496,7 +496,12 @@ export const CRM_COLUMNS = [
 ] as const;
 
 export type CrmColumnId = (typeof CRM_COLUMNS)[number]["id"];
-export const DEFAULT_COLUMNS: CrmColumnId[] = CRM_COLUMNS.map((c) => c.id);
+/**
+ * Focused table defaults: five columns that fit a laptop without horizontal
+ * scrolling. Household / age / campus / custom fields stay available from the
+ * Columns menu.
+ */
+export const DEFAULT_COLUMNS: CrmColumnId[] = ["name", "contact", "stage", "groups", "lastSeen"];
 
 /** A column id is a core id or "custom:<key>" (Phase 6). */
 export function isCustomColumnId(id: string): boolean {
@@ -511,9 +516,17 @@ export interface PeopleCrmPrefs {
   columns?: string[];
   /** Phase 3: last-used alternate view (Table | Cards | Board). */
   viewMode?: CrmViewMode;
+  /**
+   * Version of the view-mode preference. Version 1 (missing) predates the
+   * compact card directory, so those legacy "table" choices are ignored once
+   * and the user lands on cards by default.
+   */
+  viewModeVersion?: number;
+  /** Version of the column preference; see `parsePeopleCrmPrefs`. */
+  columnsVersion?: number;
 }
 
-const VALID_COLUMNS = new Set<string>(DEFAULT_COLUMNS);
+const VALID_COLUMNS = new Set<string>(CRM_COLUMNS.map((c) => c.id));
 
 export function parsePeopleCrmPrefs(preferences?: string | null): PeopleCrmPrefs {
   if (!preferences) return {};
@@ -525,13 +538,27 @@ export function parsePeopleCrmPrefs(preferences?: string | null): PeopleCrmPrefs
     const out: PeopleCrmPrefs = {};
     if (src.view === "crm" || src.view === "classic") out.view = src.view;
     if (src.density === "default" || src.density === "compact") out.density = src.density;
-    if (src.viewMode === "table" || src.viewMode === "cards" || src.viewMode === "board") out.viewMode = src.viewMode;
+    if (
+      src.viewMode === "table" || src.viewMode === "cards" || src.viewMode === "board"
+    ) {
+      // Only respect a view choice made after the card-default migration.
+      if (src.viewModeVersion === 2) out.viewMode = src.viewMode;
+    }
+    if (src.viewModeVersion === 2) out.viewModeVersion = 2;
     if (Array.isArray(src.columns)) {
       const cols = src.columns.filter(
         (c): c is string => typeof c === "string" && (VALID_COLUMNS.has(c) || isCustomColumnId(c))
       );
-      if (cols.length > 0) out.columns = cols;
+      if (cols.length > 0) {
+        // Version 1 (missing) always saved every column. That layout forces a
+        // horizontally scrolling table, so migrate it once to the focused set.
+        out.columns =
+          src.columnsVersion === 2 || cols.length < CRM_COLUMNS.length
+            ? cols
+            : [...DEFAULT_COLUMNS];
+      }
     }
+    if (src.columnsVersion === 2) out.columnsVersion = 2;
     return out;
   } catch {
     return {};

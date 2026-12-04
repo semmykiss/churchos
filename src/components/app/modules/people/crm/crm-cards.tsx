@@ -1,13 +1,13 @@
 "use client";
 
 /**
- * People directory — the centre of the People workspace.
+ * People directory cards — compact, photo-forward grid.
  *
- * Photo-forward editorial grid (cards) or dense table, fed by the existing
- * permission-scoped /people/v2 list. Selection, bulk actions, filters, saved
- * views and pagination all stay wired to the same server contract.
+ * Sized so 4–5 people fit per row on a laptop, with the essentials only:
+ * stage, household, last seen, email/phone and tap-to-contact actions.
+ * Selection feeds the same bulk bar as the table view.
  */
-import { Building2, Home, Loader2, Mail, MessageCircle, Phone, UserX } from "lucide-react";
+import { Loader2, Mail, MessageCircle, Phone, UserX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -33,18 +33,17 @@ interface CrmCardsProps {
 
 function CardSkeleton() {
   return (
-    <div className="rounded-2xl border border-border bg-surface p-4" aria-hidden>
-      <div className="flex items-start gap-3">
-        <Skeleton className="h-12 w-12 rounded-full" />
-        <div className="flex-1 space-y-2">
-          <Skeleton className="h-4 w-3/5" />
+    <div className="rounded-xl border border-border bg-surface p-3" aria-hidden>
+      <div className="flex items-start gap-2.5">
+        <Skeleton className="h-9 w-9 rounded-full" />
+        <div className="flex-1 space-y-1.5">
+          <Skeleton className="h-3.5 w-3/5" />
           <Skeleton className="h-3 w-2/5" />
-          <Skeleton className="h-5 w-16 rounded-full" />
         </div>
       </div>
-      <div className="mt-4 space-y-2">
-        <Skeleton className="h-3.5 w-4/5" />
-        <Skeleton className="h-3.5 w-3/5" />
+      <div className="mt-3 space-y-1.5">
+        <Skeleton className="h-3 w-4/5" />
+        <Skeleton className="h-3 w-3/5" />
       </div>
     </div>
   );
@@ -58,8 +57,8 @@ export function CrmCards(props: CrmCardsProps) {
 
   if (isLoading) {
     return (
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" aria-busy="true" aria-label="Loading people">
-        {Array.from({ length: 8 }).map((_, i) => <CardSkeleton key={i} />)}
+      <div className="grid gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5" aria-busy="true" aria-label="Loading people">
+        {Array.from({ length: 12 }).map((_, i) => <CardSkeleton key={i} />)}
       </div>
     );
   }
@@ -88,9 +87,9 @@ export function CrmCards(props: CrmCardsProps) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div
-        className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
+        className="grid gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5"
         role="list"
         aria-label="People directory cards"
       >
@@ -114,8 +113,8 @@ export function CrmCards(props: CrmCardsProps) {
                 }
               }}
               className={cn(
-                "group relative flex cursor-pointer flex-col rounded-2xl border border-border bg-surface p-4 shadow-xs transition-all duration-150",
-                "hover:-translate-y-0.5 hover:border-border-strong hover:shadow-md",
+                "group relative flex cursor-pointer flex-col rounded-xl border border-border bg-surface p-3 shadow-xs transition-all duration-150",
+                "hover:-translate-y-0.5 hover:border-border-strong hover:shadow-sm",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                 selected && "ring-2 ring-primary",
               )}
@@ -123,7 +122,7 @@ export function CrmCards(props: CrmCardsProps) {
               {selectEnabled ? (
                 <div
                   className={cn(
-                    "absolute right-2.5 top-2.5 z-10 transition-opacity",
+                    "absolute right-2 top-2 z-10 transition-opacity",
                     selected ? "opacity-100" : "opacity-0 focus-within:opacity-100 group-hover:opacity-100",
                   )}
                   onClick={(e) => e.stopPropagation()}
@@ -133,85 +132,60 @@ export function CrmCards(props: CrmCardsProps) {
                     checked={selected}
                     onCheckedChange={() => props.onToggleRow?.(row.id)}
                     aria-label={`Select ${name}`}
+                    className="h-4 w-4"
                   />
                 </div>
               ) : null}
 
-              <div className={cn("flex items-start gap-3", selectEnabled && "pr-6")}>
+              <div className={cn("flex items-start gap-2.5", selectEnabled && "pr-5")}>
                 <PersonAvatar
                   name={name}
                   src={row.photoUrl}
-                  className="h-12 w-12 text-sm ring-1 ring-black/5"
+                  className="h-9 w-9 text-[11px] ring-1 ring-black/5"
                   child={row.age != null && row.age < 13}
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-display text-[15px] font-semibold tracking-tight text-ink">
+                  <p className="truncate font-display text-[13.5px] font-semibold tracking-tight text-ink" title={name}>
                     {row.firstName} {row.lastName}
                   </p>
-                  <p className="mt-0.5 truncate text-xs text-ink-muted">
-                    {row.preferredName
-                      ? `Goes by ${row.preferredName}`
-                      : row.age != null
-                        ? `${row.age} years old`
-                        : "Age not recorded"}
+                  <p className="truncate text-[11px] leading-snug text-ink-muted" title={row.household?.name ?? undefined}>
+                    {row.household?.name ?? (row.age != null ? `${row.age} years old` : "No household")}
                   </p>
-                  <div className="mt-1.5"><StageBadge stage={row.lifecycleStage} /></div>
                 </div>
               </div>
 
-              <dl className="mt-3.5 space-y-1.5 text-xs">
-                <div className="flex items-center gap-2">
-                  <Mail className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
+              <dl className="mt-2.5 space-y-1 text-[11px]">
+                <div className="flex items-center gap-1.5">
+                  <Mail className="h-3 w-3 shrink-0 text-ink-muted" aria-hidden />
                   <span className={cn("truncate", row.email ? "text-ink-secondary" : "text-ink-muted")}>
                     {row.email ?? "No email"}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Phone className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
-                  <span className={cn("truncate", row.phoneDisplay ? "text-ink-secondary" : "text-ink-muted")}>
+                <div className="flex items-center gap-1.5">
+                  <Phone className="h-3 w-3 shrink-0 text-ink-muted" aria-hidden />
+                  <span className={cn("truncate tabular-nums", row.phoneDisplay ? "text-ink-secondary" : "text-ink-muted")}>
                     {row.phoneDisplay ?? "No phone"}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  {row.household ? (
-                    <Home className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
-                  ) : (
-                    <Building2 className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
-                  )}
-                  <span className={cn("truncate", row.household ? "text-ink-secondary" : "text-ink-muted")}>
-                    {row.household?.name ?? "No household"}
                   </span>
                 </div>
               </dl>
 
-              {row.tags.length > 0 ? (
-                <div className="mt-2.5 flex flex-wrap gap-1">
-                  {row.tags.slice(0, 3).map((t) => (
-                    <span key={t.id} className="rounded-full bg-surface-sunken px-2 py-0.5 text-[10px] font-medium text-ink-muted">
-                      {t.name}
-                    </span>
-                  ))}
-                  {row.tags.length > 3 ? (
-                    <span className="rounded-full bg-surface-sunken px-2 py-0.5 text-[10px] font-medium text-ink-muted">
-                      +{row.tags.length - 3}
-                    </span>
-                  ) : null}
-                </div>
-              ) : null}
-
-              <div className="mt-auto flex items-center gap-1 border-t border-border pt-2.5">
-                <span className="min-w-0 flex-1 truncate text-[11px] text-ink-muted">
-                  Seen {seen.text.toLowerCase()}
-                  {(row.groups ?? []).length ? ` · ${(row.groups ?? []).length} group${(row.groups ?? []).length === 1 ? "" : "s"}` : ""}
+              <div className="mt-2.5 flex items-center gap-1.5 border-t border-border pt-2">
+                <StageBadge stage={row.lifecycleStage} />
+                <span className="truncate text-[10px] text-ink-muted" title={`Last seen ${seen.text.toLowerCase()}`}>
+                  {seen.days === null ? "Never" : seen.text.toLowerCase()}
                 </span>
-                <span className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                <span
+                  className="ml-auto flex shrink-0 items-center gap-0.5"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
                   {row.phoneE164 ? (
                     <a
                       href={`tel:${row.phoneE164}`}
-                      className="rounded-full p-1.5 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-success focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="rounded-full p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-success focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       aria-label={`Call ${name}`}
                     >
-                      <Phone className="h-3.5 w-3.5" aria-hidden />
+                      <Phone className="h-3 w-3" aria-hidden />
                     </a>
                   ) : null}
                   {wa ? (
@@ -219,23 +193,21 @@ export function CrmCards(props: CrmCardsProps) {
                       href={wa}
                       target="_blank"
                       rel="noreferrer"
-                      className="rounded-full p-1.5 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-success focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="rounded-full p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-success focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       aria-label={`WhatsApp ${name}`}
                     >
-                      <MessageCircle className="h-3.5 w-3.5" aria-hidden />
+                      <MessageCircle className="h-3 w-3" aria-hidden />
                     </a>
                   ) : null}
                   {row.email ? (
                     <a
                       href={`mailto:${row.email}`}
-                      className="rounded-full p-1.5 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="rounded-full p-1 text-ink-muted transition-colors hover:bg-surface-sunken hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       aria-label={`Email ${name}`}
                     >
-                      <Mail className="h-3.5 w-3.5" aria-hidden />
+                      <Mail className="h-3 w-3" aria-hidden />
                     </a>
-                  ) : (
-                    <span className="text-[10px] text-ink-muted">No contact</span>
-                  )}
+                  ) : null}
                 </span>
               </div>
             </div>
