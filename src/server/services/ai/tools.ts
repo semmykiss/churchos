@@ -7,13 +7,31 @@ import { listCases, createCase } from "@/server/services/care";
 import { reportActivities, reportPosition, reportFundBalances, reportGivingBreakdown, listBills } from "@/server/services/accounting";
 import { attendanceReport, givingReport, thisWeekReport, groupsReport, newPeopleReport } from "@/server/services/reports";
 import { getAsset, listAssets, listBookings } from "@/server/services/assets";
-import { listEvents } from "@/server/services/events";
-// import { getPortalMe } from "@/server/services/portal"; — commented out with getMyServingSchedule (Volunteers module disabled)
+import { getEventDetail, listEvents, listServices } from "@/server/services/events";
+import { getRegistrationOverview, listRegistrations } from "@/server/services/event-registration";
+import { listSessions, staffRoster } from "@/server/services/checkin";
+import { listMessages as listCommsMessages, previewSegment, listConsent } from "@/server/services/comms";
+import { campaignStats } from "@/server/services/campaigns";
+import { listConversations as listWaConversations } from "@/server/services/whatsapp/core";
+import { listBroadcasts } from "@/server/services/whatsapp/broadcasts";
+import { listDocuments } from "@/server/services/documents";
+import { board as pipelineBoard, listTasks as listPipelineTasks, needsAttention as pipelineNeedsAttention } from "@/server/services/pipeline";
+import { getMeetingDetail, listMeetings } from "@/server/services/meetings";
+import { listWorkflowRuns, listWorkflows } from "@/server/services/workflows";
+import { getPortalMe } from "@/server/services/portal";
+import { listCelebrations } from "@/server/services/celebration";
+import { getBudgets, listAccounts as listGlAccounts, listVendors, reportCashFlow, reportTrialBalance } from "@/server/services/accounting";
+import { listBatches as listGivingBatches, listFunds, listPledges } from "@/server/services/giving";
+import { getCase } from "@/server/services/care";
+import { suggestFollowUps } from "@/server/services/followups";
+import { calendarRange } from "@/server/services/calendar";
+import { globalSearch } from "@/server/services/search";
+import * as rota from "@/server/services/rota";
+import { listPlans as listVolunteerPlans, listVolunteerRoles, volunteerHealth } from "@/server/services/volunteers";
 import { lookup } from "@/server/services/ai/bible";
 import * as risk from "@/server/services/risk";
 import * as boardreport from "@/server/services/boardreport";
 import * as sermon from "@/server/services/sermon";
-// import * as rota from "@/server/services/rota"; — commented out with whoIsFreeToServe/explainAssignmentConflict (Volunteers module disabled)
 
 /**
  * Shepherd AI — tool registry (backend only). THE GOLDEN RULE:
@@ -808,6 +826,854 @@ export const AI_TOOLS: AiToolDef[] = [
       };
     },
   },
+  // ── the remaining workspace modules ────────────────────────────────────────
+  {
+    name: "getCheckinOverview",
+    label: "Check-in overview",
+    description: "LIVE check-in sessions and, for one event, a room-by-room roster with child counts and allergy counts. Never exposes pickup codes, guardian phone numbers or allergy details.",
+    argsSpec: '{ "eventId"?: "<id>" } — omit for open sessions',
+    anyOf: ["checkin.view"],
+    module: "checkin",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["checkin.view"])) return deniedResult("getCheckinOverview");
+      const eventId = typeof args.eventId === "string" ? args.eventId.trim() : "";
+      if (eventId) {
+        const r = await staffRoster(ctx.user, eventId);
+        const rooms = r.byRoom ?? [];
+        return {
+          ok: true,
+          rows: rooms.length,
+          card: {
+            kind: "table",
+            title: "Check-in rooms",
+            subtitle: "Live roster · sensitive details withheld",
+            stats: [
+              { label: "Rooms", value: String(rooms.length) },
+              { label: "Children", value: String(rooms.reduce((a, x) => a + (x.children?.length ?? 0), 0)) },
+            ],
+            table: {
+              columns: ["Room", "Children", "Allergy flags"],
+              rows: rooms.map((x) => [x.room, x.children?.length ?? 0, x.allergyCount ?? 0]),
+            },
+          },
+          forModel: `Live check-in roster for event ${eventId}: ${rooms.map((r2) => `${r2.room} has ${r2.children?.length ?? 0} children and ${r2.allergyCount ?? 0} allergy flags`).join("; ") || "no rooms yet"}. Pickup codes, guardian phone numbers and allergy details are intentionally withheld — direct the user to the Check-in module if they need them.`,
+        };
+      }
+      const s = await listSessions(ctx.user);
+      const items = s.items ?? [];
+      return {
+        ok: true,
+        rows: items.length,
+        card: {
+          kind: "table",
+          title: "Open check-in sessions",
+          subtitle: `${items.length} currently open`,
+          table: {
+            columns: ["Event", "Opens", "Mode", "Opened by"],
+            rows: items.map((x) => [x.eventName ?? "—", dayStr(x.opensAt), x.mode, x.createdByName ?? "—"]),
+          },
+        },
+        forModel: `Open check-in sessions right now: ${items.map((x) => `${x.eventName} opened ${dayStr(x.opensAt)} in ${x.mode} mode by ${x.createdByName}`).join("; ") || "none open"}. Device tokens are never included.`,
+      };
+    },
+  },
+  {
+    name: "getEventDetails",
+    label: "Event details",
+    description: "LIVE detail for one event: headcount, attendance list, volunteers, and optionally registration seats and revenue. Registration rows never include QR tokens or phone numbers.",
+    argsSpec: '{ "eventId": "<id>", "registrations"?: true }',
+    anyOf: ["events.view"],
+    module: "events",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["events.view"])) return deniedResult("getEventDetails");
+      const eventId = String(args.eventId ?? "").trim();
+      if (!eventId) throw badRequest("eventId is required.");
+      const d = await getEventDetail(ctx.user, eventId);
+      const att = (d.attendance ?? []) as { name: string; status: string; method?: string | null; roomText?: string | null }[];
+      const overview = args.registrations === true ? await getRegistrationOverview(ctx.user, eventId) : null;
+      const stats = [
+        { label: "Headcount", value: String(d.headcount ?? 0) },
+        { label: "Attendance rows", value: String(att.length) },
+        { label: "Volunteers", value: String((d.assignments ?? []).length) },
+      ];
+      if (overview) {
+        stats.push(
+          { label: "Confirmed seats", value: String(overview.stats?.confirmedSeats ?? 0) },
+          { label: "Remaining", value: String(overview.stats?.remainingSeats ?? 0) },
+          { label: "Revenue", value: fmtN(overview.stats?.revenueCents ?? 0) },
+        );
+      }
+      return {
+        ok: true,
+        rows: att.length,
+        card: {
+          kind: "table",
+          title: d.event?.name ?? "Event",
+          subtitle: `${dayStr(d.event?.startsAt)} · live`,
+          stats,
+          table: {
+            columns: ["Name", "Status", "Method", "Room"],
+            rows: att.slice(0, 20).map((a) => [a.name, a.status, a.method ?? "—", a.roomText ?? "—"]),
+          },
+        },
+        forModel: `Live event "${d.event?.name}" on ${dayStr(d.event?.startsAt)}: headcount ${d.headcount}, ${att.length} attendance rows, ${(d.assignments ?? []).length} volunteer assignments. ${overview ? `Registration: ${overview.stats?.confirmedSeats ?? 0} confirmed seats, ${overview.stats?.pendingSeats ?? 0} pending, ${overview.stats?.remainingSeats ?? 0} remaining, revenue ${fmtN(overview.stats?.revenueCents ?? 0)}.` : ""} Attendance sample: ${att.slice(0, 10).map((a) => `${a.name} (${a.status})`).join("; ") || "none"}.`,
+      };
+    },
+  },
+  {
+    name: "getRegistrationList",
+    label: "Event registrations",
+    description: "LIVE registrations for an event, with ticket type, status, quantity and payment totals. QR tokens and guest phone numbers are never included.",
+    argsSpec: '{ "eventId": "<id>", "status"?: "confirmed|pending|waitlist" }',
+    anyOf: ["events.view"],
+    module: "events",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["events.view"])) return deniedResult("getRegistrationList");
+      const eventId = String(args.eventId ?? "").trim();
+      if (!eventId) throw badRequest("eventId is required.");
+      const status = typeof args.status === "string" ? args.status.trim() : undefined;
+      const r = await listRegistrations(ctx.user, eventId, status ? { status } : {});
+      const items = (r.items ?? []) as {
+        name?: string; ticketTypeName?: string; quantity?: number; status?: string;
+        amountDueCents?: number; amountPaidCents?: number; checkedInSeats?: number;
+      }[];
+      return {
+        ok: true,
+        rows: items.length,
+        card: {
+          kind: "table",
+          title: "Event registrations",
+          subtitle: `${items.length} shown · live`,
+          stats: [
+            { label: "Registrations", value: String(items.length) },
+            { label: "Seats", value: String(items.reduce((a, x) => a + (x.quantity ?? 0), 0)) },
+            { label: "Collected", value: fmtN(items.reduce((a, x) => a + (x.amountPaidCents ?? 0), 0)) },
+          ],
+          table: {
+            columns: ["Name", "Ticket", "Seats", "Status", "Paid"],
+            rows: items.slice(0, 20).map((x) => [x.name ?? "—", x.ticketTypeName ?? "—", x.quantity ?? 0, x.status ?? "—", fmtN(x.amountPaidCents ?? 0)]),
+          },
+        },
+        forModel: `Live registrations for event ${eventId}: ${items.length} records, ${items.reduce((a, x) => a + (x.quantity ?? 0), 0)} seats, ${fmtN(items.reduce((a, x) => a + (x.amountPaidCents ?? 0), 0))} collected. Sample: ${items.slice(0, 8).map((x) => `${x.name} — ${x.ticketTypeName}, ${x.quantity} seats, ${x.status}`).join("; ") || "none"}. QR tokens and contact numbers are deliberately excluded.`,
+      };
+    },
+  },
+  {
+    name: "getCommsOverview",
+    label: "Communication history",
+    description: "LIVE sent/scheduled messages and campaign performance: channel, status, recipients, delivery, bounces and failures. Individual contact addresses are never included.",
+    argsSpec: '{ "channel"?: "sms|email|whatsapp" }',
+    anyOf: ["comms.view"],
+    module: "comms",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["comms.view"])) return deniedResult("getCommsOverview");
+      const channel = typeof args.channel === "string" ? args.channel.trim() : "";
+      const msgs = (await listCommsMessages(ctx.user)).items as {
+        channel?: string; subject?: string; status?: string; sentAt?: string | Date | null;
+        recipientCount?: number; deliveredCount?: number; bouncedCount?: number; failedCount?: number;
+      }[];
+      const items = (channel ? msgs.filter((m) => m.channel === channel) : msgs).slice(0, 20);
+      let campaigns: { name?: string; channel?: string; total?: number; delivered?: number; bounced?: number; failed?: number }[] = [];
+      try { campaigns = (await campaignStats(ctx.user)) as typeof campaigns; } catch { /* campaign module may be empty */ }
+      return {
+        ok: true,
+        rows: items.length + campaigns.length,
+        card: {
+          kind: "table",
+          title: "Communication history",
+          subtitle: "Live message and campaign activity",
+          stats: [
+            { label: "Messages", value: String(items.length) },
+            { label: "Delivered", value: String(items.reduce((a, m) => a + (m.deliveredCount ?? 0), 0)) },
+            { label: "Failed", value: String(items.reduce((a, m) => a + (m.failedCount ?? 0), 0)) },
+          ],
+          table: {
+            columns: ["Subject", "Channel", "Status", "Sent", "Recipients"],
+            rows: items.map((m) => [m.subject ?? "—", m.channel ?? "—", m.status ?? "—", m.sentAt ? dayStr(m.sentAt) : "—", m.recipientCount ?? 0]),
+          },
+        },
+        forModel: `Live communications: ${items.length} messages${channel ? ` on ${channel}` : ""}, ${items.reduce((a, m) => a + (m.deliveredCount ?? 0), 0)} delivered, ${items.reduce((a, m) => a + (m.bouncedCount ?? 0), 0)} bounced, ${items.reduce((a, m) => a + (m.failedCount ?? 0), 0)} failed. Campaign stats: ${campaigns.slice(0, 5).map((c) => `${c.name ?? "campaign"} (${c.channel ?? "mixed"}) ${c.total ?? 0} sent, ${c.delivered ?? 0} delivered`).join("; ") || "none"}. Sample messages: ${items.slice(0, 8).map((m) => `${m.subject ?? "untitled"} — ${m.status}`).join("; ") || "none"}. Contact addresses are withheld.`,
+      };
+    },
+  },
+  {
+    name: "getAudiencePreview",
+    label: "Audience preview",
+    description: "LIVE count of people matching a communication segment (stage, group, tag or consent category) — counts and first names only, no contact details.",
+    argsSpec: '{ "stage"?: "leader", "channel"?: "sms|email|whatsapp", "consentCategory"?: "..." }',
+    anyOf: ["comms.view"],
+    module: "comms",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["comms.view"])) return deniedResult("getAudiencePreview");
+      const q: Record<string, string> = {};
+      for (const k of ["stage", "channel", "consentCategory"]) {
+        if (typeof args[k] === "string" && String(args[k]).trim()) q[k] = String(args[k]).trim();
+      }
+      const p = await previewSegment(ctx.user, q);
+      const sample = (p.sample ?? []) as { name?: string }[];
+      return {
+        ok: true,
+        rows: p.count ?? sample.length,
+        card: {
+          kind: "table",
+          title: "Audience preview",
+          subtitle: "Live, consent-filtered count",
+          stats: [
+            { label: "People", value: String(p.count ?? sample.length) },
+            ...(p.byFirstChannel ? Object.entries(p.byFirstChannel as Record<string, number>).slice(0, 3).map(([k, v]) => ({ label: k, value: String(v) })) : []),
+          ],
+          table: { columns: ["Sample"], rows: sample.slice(0, 12).map((s) => [s.name ?? "—"]) },
+        },
+        forModel: `Live consent-filtered audience size: ${p.count ?? sample.length} people. Sample first names: ${sample.slice(0, 8).map((s) => s.name).join(", ") || "none"}. No contact details are exposed.`,
+      };
+    },
+  },
+  {
+    name: "getConsentOverview",
+    label: "Consent overview",
+    description: "LIVE contact-consent state by channel across the directory, with opt-in counts and per-person preferences. Phone/email values are withheld.",
+    argsSpec: '{ "search"?: "surname" }',
+    anyOf: ["consent.view"],
+    module: "comms",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["consent.view"])) return deniedResult("getConsentOverview");
+      const search = typeof args.search === "string" ? args.search.trim() : undefined;
+      const r = await listConsent(ctx.user, search);
+      const items = (r.items ?? []) as { name?: string; prefs?: { channel?: string; optedIn?: boolean }[] }[];
+      const channels = new Map<string, number>();
+      for (const p of items) for (const pref of p.prefs ?? []) {
+        if (pref.optedIn && pref.channel) channels.set(pref.channel, (channels.get(pref.channel) ?? 0) + 1);
+      }
+      return {
+        ok: true,
+        rows: items.length,
+        card: {
+          kind: "table",
+          title: "Consent overview",
+          subtitle: `${items.length} people · live`,
+          stats: [...channels.entries()].map(([k, v]) => ({ label: k, value: String(v) })),
+          table: {
+            columns: ["Person", "Opted-in channels"],
+            rows: items.slice(0, 20).map((p) => [p.name ?? "—", (p.prefs ?? []).filter((x) => x.optedIn).map((x) => x.channel).join(", ") || "none"]),
+          },
+        },
+        forModel: `Live consent overview for ${items.length} people. Opted-in counts by channel: ${[...channels.entries()].map(([k, v]) => `${k} ${v}`).join(", ") || "none"}. Sample: ${items.slice(0, 8).map((p) => `${p.name} (${(p.prefs ?? []).filter((x) => x.optedIn).map((x) => x.channel).join("/") || "none"})`).join("; ") || "none"}. Contact values are withheld.`,
+      };
+    },
+  },
+  {
+    name: "getWhatsAppOverview",
+    label: "WhatsApp activity",
+    description: "LIVE WhatsApp connection state, conversation counts and broadcast outcomes. Account tokens and webhook secrets are never exposed.",
+    argsSpec: "{} — no arguments",
+    anyOf: ["comms.view"],
+    module: "whatsapp",
+    run: async (_args, ctx) => {
+      if (!assertPerm(ctx, ["comms.view"])) return deniedResult("getWhatsAppOverview");
+      const [convos, broadcasts] = await Promise.all([
+        listWaConversations(ctx.user).catch(() => ({ items: [] as Record<string, unknown>[] })),
+        listBroadcasts(ctx.user).catch(() => ({ items: [] as Record<string, unknown>[] })),
+      ]);
+      const cs = (convos.items ?? []) as { displayName?: string; optedIn?: boolean; lastMessage?: { direction?: string; status?: string; createdAt?: string | Date } | null }[];
+      const bs = (broadcasts.items ?? []) as { name?: string; status?: string; sentCount?: number; failedCount?: number; sentAt?: string | Date | null }[];
+      return {
+        ok: true,
+        rows: cs.length + bs.length,
+        card: {
+          kind: "table",
+          title: "WhatsApp activity",
+          subtitle: "Live conversations and broadcasts",
+          stats: [
+            { label: "Conversations", value: String(cs.length) },
+            { label: "Opted in", value: String(cs.filter((c) => c.optedIn).length) },
+            { label: "Broadcasts", value: String(bs.length) },
+          ],
+          table: {
+            columns: ["Name", "Last message", "Status"],
+            rows: cs.slice(0, 20).map((c) => [c.displayName ?? "—", c.lastMessage?.direction ?? "—", c.lastMessage?.status ?? "—"]),
+          },
+        },
+        forModel: `Live WhatsApp activity: ${cs.length} conversations, ${cs.filter((c) => c.optedIn).length} opted in; ${bs.length} broadcasts with ${bs.reduce((a, b) => a + (b.sentCount ?? 0), 0)} sent and ${bs.reduce((a, b) => a + (b.failedCount ?? 0), 0)} failed. Recent broadcast sample: ${bs.slice(0, 5).map((b) => `${b.name} (${b.status})`).join("; ") || "none"}. Tokens and webhook secrets are never included.`,
+      };
+    },
+  },
+  {
+    name: "searchDocuments",
+    label: "Document library",
+    description: "LIVE document library search: titles, categories, access level, review status and ownership. File contents, storage keys and download URLs are never included.",
+    argsSpec: '{ "query"?: "...", "scope"?: "mine|favorites|recent" }',
+    anyOf: ["documents.view"],
+    module: "documents",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["documents.view"])) return deniedResult("searchDocuments");
+      const q = typeof args.query === "string" ? args.query.trim() : "";
+      const scope = typeof args.scope === "string" && ["mine", "favorites", "recent"].includes(args.scope) ? args.scope : undefined;
+      const rep = await listDocuments(ctx.user, { ...(q ? { q } : {}), ...(scope ? { scope } : {}), pageSize: "20" });
+      const items = (rep.items ?? []) as { title?: string; category?: string; accessLevel?: string; status?: string; ownerName?: string; updatedAt?: string | Date; versionCount?: number }[];
+      return {
+        ok: true,
+        rows: items.length,
+        card: {
+          kind: "table",
+          title: "Document library",
+          subtitle: `${rep.total ?? items.length} matching documents · live`,
+          stats: [
+            { label: "Documents", value: String(rep.total ?? items.length) },
+            { label: "Pending review", value: String(rep.stats?.pendingReview ?? 0) },
+            { label: "Expiring soon", value: String(rep.stats?.expiringSoon ?? 0) },
+          ],
+          table: {
+            columns: ["Title", "Category", "Access", "Status", "Owner"],
+            rows: items.slice(0, 20).map((d) => [d.title ?? "—", d.category ?? "—", d.accessLevel ?? "—", d.status ?? "—", d.ownerName ?? "—"]),
+          },
+        },
+        forModel: `Live document library: ${rep.total ?? items.length} matching documents, ${rep.stats?.pendingReview ?? 0} pending review, ${rep.stats?.expiringSoon ?? 0} expiring soon. Sample: ${items.slice(0, 10).map((d) => `${d.title} (${d.category}, ${d.accessLevel}, ${d.status})`).join("; ") || "none"}. Contents and download URLs are not exposed through this tool.`,
+      };
+    },
+  },
+  {
+    name: "getPipelineOverview",
+    label: "Follow-up pipeline",
+    description: "LIVE pipeline board, stalled people, overdue follow-up tasks and rule-based suggestions. Use for 'who is stalled' and 'what follow-ups are due'.",
+    argsSpec: '{ "tasks"?: true }',
+    anyOf: ["pipeline.view", "pipeline.tasks.own", "pipeline.tasks.all"],
+    module: "pipeline",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["pipeline.view", "pipeline.tasks.own", "pipeline.tasks.all"])) return deniedResult("getPipelineOverview");
+      const [boardData, attention] = await Promise.all([pipelineBoard(ctx.user), pipelineNeedsAttention(ctx.user)]);
+      const columns = boardData.columns ?? [];
+      const stats = [
+        { label: "Stages", value: String(columns.length) },
+        { label: "Stalled people", value: String(attention.stalledCount ?? 0) },
+        { label: "Overdue tasks", value: String(attention.overdueCount ?? 0) },
+      ];
+      const rows: (string | number)[][] = columns.map((c) => [c.name, c.cards?.length ?? 0, c.stalledCount ?? 0]);
+      if (args.tasks === true && (can(ctx.user, "pipeline.tasks.all") || can(ctx.user, "pipeline.tasks.own"))) {
+        const t = await listPipelineTasks(ctx.user, can(ctx.user, "pipeline.tasks.all") ? "all" : "own");
+        for (const task of (t.items ?? []).slice(0, 10)) {
+          rows.push([`Task: ${task.personName ?? "—"}`, task.title ?? "", task.dueDate ? dayStr(task.dueDate) : ""]);
+        }
+      }
+      return {
+        ok: true,
+        rows: rows.length,
+        card: {
+          kind: "table",
+          title: "Follow-up pipeline",
+          subtitle: "Live board and care gaps",
+          stats,
+          table: { columns: ["Stage / task", "People / title", "Stalled / due"], rows },
+        },
+        forModel: `Live pipeline: ${columns.length} stages. Stalled people ${attention.stalledCount}: ${(attention.stalled ?? []).slice(0, 8).map((s) => `${s.name} in ${s.stageName} ${s.daysInStage}d`).join("; ") || "none"}. Overdue tasks ${attention.overdueCount}: ${(attention.overdueTasks ?? []).slice(0, 8).map((t2) => `${t2.personName} — ${t2.title}`).join("; ") || "none"}. Stage counts: ${columns.map((c) => `${c.name} ${c.cards?.length ?? 0}`).join(", ")}.`,
+      };
+    },
+  },
+  {
+    name: "getMeetings",
+    label: "Meetings",
+    description: "LIVE meetings: live/upcoming/invited lists, or full detail (participants, agenda, messages) for one meeting you can see.",
+    argsSpec: '{ "meetingId"?: "<id>" } — omit for the meeting list',
+    anyOf: ["meetings.view"],
+    module: "meetings",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["meetings.view"])) return deniedResult("getMeetings");
+      const id = typeof args.meetingId === "string" ? args.meetingId.trim() : "";
+      if (id) {
+        const d = await getMeetingDetail(ctx.user, id);
+        const m = d.meeting as { title?: string; scheduledAt?: string | Date; category?: string; agenda?: string };
+        return {
+          ok: true,
+          rows: (d.participants ?? []).length + (d.messages ?? []).length,
+          card: {
+            kind: "table",
+            title: m?.title ?? "Meeting",
+            subtitle: `${dayStr(m?.scheduledAt)} · ${m?.category ?? "meeting"}`,
+            stats: [
+              { label: "Participants", value: String((d.participants ?? []).length) },
+              { label: "Messages", value: String((d.messages ?? []).length) },
+              { label: "Recordings", value: String((d.recordings ?? []).length) },
+            ],
+            table: {
+              columns: ["Participant", "Role", "Status"],
+              rows: (d.participants ?? []).slice(0, 20).map((p) => [p.name ?? "—", p.role ?? "—", p.status ?? "—"]),
+            },
+          },
+          forModel: `Live meeting "${m?.title}" on ${dayStr(m?.scheduledAt)}. Agenda: ${String(m?.agenda ?? "none").slice(0, 400)}. Participants: ${(d.participants ?? []).slice(0, 10).map((p) => `${p.name} (${p.status})`).join("; ") || "none"}. Recent chat: ${(d.messages ?? []).slice(-5).map((x) => `${x.senderName}: ${String(x.body).slice(0, 120)}`).join(" | ") || "none"}.`,
+        };
+      }
+      const r = await listMeetings(ctx.user);
+      const upcoming = (r.upcoming ?? []) as { title?: string; scheduledAt?: string | Date; hostName?: string; participantCount?: number }[];
+      return {
+        ok: true,
+        rows: upcoming.length + (r.live ?? []).length,
+        card: {
+          kind: "table",
+          title: "Meetings",
+          subtitle: "Live and upcoming · scoped to your access",
+          stats: [
+            { label: "Live now", value: String((r.live ?? []).length) },
+            { label: "Upcoming", value: String(upcoming.length) },
+            { label: "Invited", value: String((r.invited ?? []).length) },
+          ],
+          table: {
+            columns: ["Title", "When", "Host", "Participants"],
+            rows: upcoming.slice(0, 20).map((m) => [m.title ?? "—", dayStr(m.scheduledAt), m.hostName ?? "—", m.participantCount ?? 0]),
+          },
+        },
+        forModel: `Live meetings: ${(r.live ?? []).length} in progress, ${upcoming.length} upcoming, ${(r.invited ?? []).length} invitations. Upcoming: ${upcoming.slice(0, 8).map((m) => `${m.title} on ${dayStr(m.scheduledAt)} hosted by ${m.hostName}`).join("; ") || "none"}.`,
+      };
+    },
+  },
+  {
+    name: "getWorkflows",
+    label: "Workflows & automations",
+    description: "LIVE automation definitions, active state and recent runs (fired/suppressed) — helps answer 'is the welcome workflow running?'",
+    argsSpec: '{} — no arguments',
+    anyOf: ["workflows.view"],
+    module: "workflows",
+    run: async (_args, ctx) => {
+      if (!assertPerm(ctx, ["workflows.view"])) return deniedResult("getWorkflows");
+      const [defs, runs] = await Promise.all([
+        listWorkflows(ctx.user),
+        listWorkflowRuns(ctx.user, { limit: 20 }),
+      ]);
+      const items = defs.items ?? [];
+      const runItems = runs.items ?? [];
+      return {
+        ok: true,
+        rows: items.length + runItems.length,
+        card: {
+          kind: "table",
+          title: "Workflows",
+          subtitle: `${items.filter((w) => w.isActive).length} active · live`,
+          stats: [
+            { label: "Workflows", value: String(items.length) },
+            { label: "Recent runs", value: String(runItems.length) },
+            { label: "Suppressed", value: String(runItems.filter((x) => /suppress/i.test(x.status ?? "")).length) },
+          ],
+          table: {
+            columns: ["Workflow", "Trigger", "Active", "Fired"],
+            rows: items.slice(0, 20).map((w) => [w.name ?? "—", w.triggerType ?? "—", w.isActive ? "Yes" : "No", w.stats?.fired ?? 0]),
+          },
+        },
+        forModel: `Live workflows: ${items.length} defined, ${items.filter((w) => w.isActive).length} active. ${items.slice(0, 8).map((w) => `${w.name} (${w.triggerType}, ${w.isActive ? "active" : "paused"}, ${w.stats?.fired ?? 0} fired, ${w.stats?.suppressed ?? 0} suppressed)`).join("; ") || "none"}. Recent runs: ${runItems.slice(0, 8).map((r2) => `${r2.workflow?.name ?? "workflow"} for ${r2.subjectName ?? "subject"} — ${r2.status}`).join("; ") || "none"}.`,
+      };
+    },
+  },
+  {
+    name: "getMyPortal",
+    label: "Your member portal",
+    description: "LIVE self-only portal data: your household, groups, serving schedule, children, giving visibility, prayer requests and upcoming events.",
+    argsSpec: "{} — no arguments; always scoped to the signed-in person",
+    anyOf: ["portal.use"],
+    module: "portal",
+    run: async (_args, ctx) => {
+      if (!assertPerm(ctx, ["portal.use"])) return deniedResult("getMyPortal");
+      const me = await getPortalMe(ctx.user);
+      const schedule = (me.schedule ?? []) as { roleName?: string; eventName?: string; startsAt?: string | Date; status?: string }[];
+      return {
+        ok: true,
+        rows: schedule.length + (me.groups ?? []).length + (me.upcomingEvents ?? []).length,
+        card: {
+          kind: "table",
+          title: `${me.person?.preferredName ?? me.person?.firstName ?? "Your"} portal`,
+          subtitle: "Live, self-only view",
+          stats: [
+            { label: "Groups", value: String((me.groups ?? []).length) },
+            { label: "Serving slots", value: String(schedule.length) },
+            { label: "Children", value: String((me.children ?? []).length) },
+          ],
+          table: {
+            columns: ["When", "Role / event", "Status"],
+            rows: schedule.slice(0, 20).map((s) => [dayStr(s.startsAt), `${s.roleName ?? "Role"} · ${s.eventName ?? "event"}`, s.status ?? "—"]),
+          },
+        },
+        forModel: `Live member portal for ${me.person?.name ?? "the user"}: ${(me.groups ?? []).length} groups, ${schedule.length} serving slots, ${(me.children ?? []).length} children, ${(me.prayerRequests ?? []).length} prayer requests. Serving: ${schedule.slice(0, 8).map((s) => `${s.roleName} at ${s.eventName} on ${dayStr(s.startsAt)} (${s.status})`).join("; ") || "none"}. Upcoming events: ${(me.upcomingEvents ?? []).slice(0, 5).map((e) => `${e.name} ${dayStr(e.startsAt)}`).join("; ") || "none"}. This is strictly the user's own data.`,
+      };
+    },
+  },
+  {
+    name: "getCelebrations",
+    label: "Celebrations",
+    description: "LIVE birthdays and anniversaries this week/month. Contact details only appear for people the caller is allowed to see.",
+    argsSpec: '{ "range"?: "today|week|month" }',
+    anyOf: ["celebrations.view"],
+    module: "celebration",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["celebrations.view"])) return deniedResult("getCelebrations");
+      const range = (
+        typeof args.range === "string" && ["today", "week", "month"].includes(args.range)
+          ? args.range
+          : "week"
+      ) as "today" | "week" | "month";
+      const r = await listCelebrations(ctx.user, { range, type: "all" });
+      const items = (r.items ?? []) as { firstName?: string; lastName?: string; displayDate?: string; celebrationType?: string; daysUntilDisplay?: string }[];
+      return {
+        ok: true,
+        rows: items.length,
+        card: {
+          kind: "table",
+          title: "Celebrations",
+          subtitle: `${range === "week" ? "This week" : range === "month" ? "This month" : "Today"} · live`,
+          stats: [
+            { label: "Today", value: String(r.stats?.today ?? 0) },
+            { label: "This week", value: String(r.stats?.thisWeek ?? 0) },
+            { label: "This month", value: String(r.stats?.thisMonth ?? 0) },
+          ],
+          table: {
+            columns: ["Name", "Type", "When"],
+            rows: items.slice(0, 20).map((p) => [`${p.firstName ?? ""} ${p.lastName ?? ""}`.trim(), p.celebrationType ?? "—", p.daysUntilDisplay ?? p.displayDate ?? "—"]),
+          },
+        },
+        forModel: `Live celebrations (${range}): ${items.length} people. ${items.slice(0, 10).map((p) => `${p.firstName} ${p.lastName} — ${p.celebrationType} ${p.daysUntilDisplay ?? p.displayDate ?? ""}`).join("; ") || "none"}. Contact details are only present when the caller's access permits them, and are not reproduced here.`,
+      };
+    },
+  },
+  {
+    name: "getFinancialOverview",
+    label: "Financial detail",
+    description: "LIVE accounting detail: trial balance, cash flow, budgets, chart of accounts or vendors. Choose the report you need.",
+    argsSpec: '{ "report": "balance|cashflow|budgets|accounts|vendors" }',
+    anyOf: ["accounting.view"],
+    module: "accounting",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["accounting.view"])) return deniedResult("getFinancialOverview");
+      const report = typeof args.report === "string" ? args.report.trim() : "balance";
+      let title = "Financial detail";
+      let stats: { label: string; value: string }[] = [];
+      let rows: (string | number)[][] = [];
+      if (report === "cashflow") {
+        const d = await reportCashFlow(ctx.user);
+        title = "Cash flow";
+        stats = [
+          { label: "Opening", value: fmtN(d.openingCents ?? 0) },
+          { label: "Closing", value: fmtN(d.closingCents ?? 0) },
+          { label: "Net change", value: fmtN((d.closingCents ?? 0) - (d.openingCents ?? 0)) },
+        ];
+        rows = (d.months ?? []).map((m) => [m.month, fmtN(m.inflowsCents ?? 0), fmtN(m.outflowsCents ?? 0), fmtN(m.netCents ?? 0)]);
+      } else if (report === "budgets") {
+        const d = await getBudgets(ctx.user);
+        title = `Budgets ${d.fiscalYear ?? ""}`;
+        stats = [{ label: "Accounts", value: String(d.accounts?.length ?? 0) }, { label: "Budgets", value: String(d.budgets?.length ?? 0) }];
+        rows = (d.budgets ?? []).slice(0, 20).map((b) => {
+          const account = (d.accounts ?? []).find((a) => a.id === b.accountId);
+          return [account?.name ?? b.accountId ?? "—", fmtN((b.monthly ?? []).reduce((a: number, x: number) => a + x, 0))];
+        });
+      } else if (report === "accounts") {
+        const d = await listGlAccounts(ctx.user);
+        title = "Chart of accounts";
+        stats = [{ label: "Accounts", value: String((d.items ?? []).length) }];
+        rows = (d.items ?? []).slice(0, 20).map((a) => [a.code ?? "—", a.name ?? "—", a.type ?? "—", fmtN(a.balanceCents ?? 0)]);
+      } else if (report === "vendors") {
+        const d = await listVendors(ctx.user);
+        title = "Vendors";
+        stats = [
+          { label: "Vendors", value: String((d.items ?? []).length) },
+          { label: "Open bills", value: String((d.items ?? []).reduce((a, v) => a + (v.openBillCount ?? 0), 0)) },
+        ];
+        rows = (d.items ?? []).slice(0, 20).map((v) => [v.name ?? "—", v.openBillCount ?? 0, fmtN(v.openTotalCents ?? 0)]);
+      } else {
+        const d = await reportTrialBalance(ctx.user);
+        title = "Trial balance";
+        stats = [
+          { label: "Debits", value: fmtN(d.totalDebitsCents ?? 0) },
+          { label: "Credits", value: fmtN(d.totalCreditsCents ?? 0) },
+          { label: "Difference", value: fmtN(d.checkCents ?? 0) },
+        ];
+        rows = (d.items ?? []).slice(0, 20).map((a) => [a.code ?? "—", a.name ?? "—", fmtN(a.debitCents ?? 0), fmtN(a.creditCents ?? 0)]);
+      }
+      return {
+        ok: true,
+        rows: rows.length,
+        card: {
+          kind: "table",
+          title,
+          subtitle: "Live accounting data · read-only",
+          stats,
+          table: { columns: report === "cashflow" ? ["Month", "In", "Out", "Net"] : ["Item", "Detail", "Amount", "Other"], rows },
+        },
+        forModel: `Live ${title.toLowerCase()}: ${stats.map((s) => `${s.label} ${s.value}`).join("; ")}. Rows: ${rows.slice(0, 10).map((r2) => r2.join(" / ")).join("; ") || "none"}. Ground your answer in these figures — they were read from the ledger just now.`,
+      };
+    },
+  },
+  {
+    name: "getFundsAndPledges",
+    label: "Funds & pledges",
+    description: "LIVE giving funds, year-to-date received per fund, pledge campaigns and (for finance roles) donation batches. Never includes individual donor records.",
+    argsSpec: '{} — no arguments',
+    anyOf: ["giving.view.own", "giving.view.all"],
+    module: "giving",
+    run: async (_args, ctx) => {
+      if (!assertPerm(ctx, ["giving.view.own", "giving.view.all"])) return deniedResult("getFundsAndPledges");
+      const [funds, pledges] = await Promise.all([listFunds(ctx.user), listPledges(ctx.user, {})]);
+      let batches: { name?: string; totalCents?: number; donationCount?: number; status?: string }[] = [];
+      if (can(ctx.user, "giving.view.all")) {
+        try { batches = (await listGivingBatches(ctx.user)).items as typeof batches; } catch { /* no batches */ }
+      }
+      const fItems = (funds.items ?? []) as { name?: string; receivedCentsYTD?: number; isActive?: boolean }[];
+      const pItems = (pledges.items ?? []) as { campaign?: string; amountCents?: number; progressCents?: number; progressPct?: number; status?: string }[];
+      const rows: (string | number)[][] = [
+        ...fItems.slice(0, 12).map((f) => [`Fund: ${f.name ?? "—"}`, fmtN(f.receivedCentsYTD ?? 0), f.isActive ? "active" : "inactive"]),
+        ...pItems.slice(0, 12).map((p) => [`Pledge: ${p.campaign ?? "—"}`, fmtN(p.progressCents ?? 0), `${p.progressPct ?? 0}%`]),
+        ...batches.slice(0, 8).map((b) => [`Batch: ${b.name ?? "—"}`, fmtN(b.totalCents ?? 0), b.status ?? "—"]),
+      ];
+      return {
+        ok: true,
+        rows: rows.length,
+        card: {
+          kind: "table",
+          title: "Funds & pledges",
+          subtitle: "Live aggregates — no donor records",
+          stats: [
+            { label: "Funds", value: String(fItems.length) },
+            { label: "Pledges", value: String(pItems.length) },
+            { label: "YTD received", value: fmtN(fItems.reduce((a, f) => a + (f.receivedCentsYTD ?? 0), 0)) },
+          ],
+          table: { columns: ["Item", "Amount / progress", "State"], rows },
+        },
+        forModel: `Live giving aggregates: ${fItems.length} funds, ${pItems.length} pledges. Funds YTD: ${fItems.slice(0, 8).map((f) => `${f.name} ${fmtN(f.receivedCentsYTD ?? 0)}`).join("; ") || "none"}. Pledges: ${pItems.slice(0, 8).map((p) => `${p.campaign} ${fmtN(p.progressCents ?? 0)} of ${fmtN(p.amountCents ?? 0)} (${p.progressPct ?? 0}%)`).join("; ") || "none"}. Batches are included only for users with full giving visibility.`,
+      };
+    },
+  },
+  {
+    name: "getCareCaseDetail",
+    label: "Care case detail",
+    description: "LIVE detail for one care case you are allowed to see: summary, stage, urgency, and notes only when your confidentiality tier permits. Case notes are never fabricated.",
+    argsSpec: '{ "caseId": "<id>" }',
+    anyOf: ["care.view"],
+    module: "care",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["care.view"])) return deniedResult("getCareCaseDetail");
+      const id = String(args.caseId ?? "").trim();
+      if (!id) throw badRequest("caseId is required.");
+      const d = await getCase(ctx.user, id, { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined });
+      const c = d.case as { person?: { name?: string }; type?: string; stage?: string; urgency?: string; status?: string; summary?: string };
+      const notes = d.notesVisible ? (d.notes ?? []) : [];
+      return {
+        ok: true,
+        rows: notes.length,
+        card: {
+          kind: "table",
+          title: `Care case — ${c.person?.name ?? "person"}`,
+          subtitle: `${c.type ?? "case"} · ${c.stage ?? "open"} · ${c.urgency ?? "normal"}`,
+          stats: [
+            { label: "Status", value: c.status ?? "—" },
+            { label: "Notes visible", value: String(notes.length) },
+          ],
+          table: { columns: ["Note", "By", "When"], rows: notes.slice(0, 10).map((n) => [String(n.body ?? "").slice(0, 200), n.authorName ?? "—", dayStr(n.occurredAt)]) },
+        },
+        forModel: `Live care case for ${c.person?.name ?? "a person"}: type ${c.type ?? "—"}, stage ${c.stage ?? "—"}, urgency ${c.urgency ?? "—"}, status ${c.status ?? "—"}. Summary: ${String(c.summary ?? "none").slice(0, 400)}. ${d.notesVisible ? `Visible notes (${notes.length}): ${notes.slice(0, 5).map((n) => `${n.authorName}: ${String(n.body).slice(0, 200)}`).join(" | ") || "none"}.` : "Your confidentiality tier does not include these notes — do not imply you read them."} Be warm and pastoral; this is decision support, not a verdict about the person.`,
+      };
+    },
+  },
+  {
+    name: "getFollowUpSuggestions",
+    label: "Follow-up suggestions",
+    description: "LIVE rule-based follow-up suggestions: guests not contacted, people absent 4+ weeks, birthdays this week and new people without a task.",
+    argsSpec: "{} — no arguments",
+    anyOf: ["people.edit"],
+    module: "people",
+    run: async (_args, ctx) => {
+      if (!assertPerm(ctx, ["people.edit"])) return deniedResult("getFollowUpSuggestions");
+      const r = await suggestFollowUps(ctx.user);
+      const items = r.items ?? [];
+      return {
+        ok: true,
+        rows: items.length,
+        card: {
+          kind: "table",
+          title: "Follow-up suggestions",
+          subtitle: `${items.length} people · live rules`,
+          table: {
+            columns: ["Person", "Rule", "Why"],
+            rows: items.slice(0, 20).map((s) => [`${s.firstName} ${s.lastName}`, s.rule.replace(/_/g, " "), s.reason ?? ""]),
+          },
+        },
+        forModel: `Live follow-up suggestions (${items.length}): ${items.slice(0, 12).map((s) => `${s.firstName} ${s.lastName} — ${s.rule.replace(/_/g, " ")}: ${s.reason}`).join("; ") || "none"}. These are deterministic suggestions, not a judgement about anyone.`,
+      };
+    },
+  },
+  {
+    name: "getCalendar",
+    label: "Unified calendar",
+    description: "LIVE calendar across events, meetings and serving for the next N days (default 14), limited to what your role can see.",
+    argsSpec: '{ "days"?: 14 }',
+    anyOf: ["events.view", "meetings.view", "schedule.view", "serving.view.own"],
+    module: ["events", "meetings", "volunteers"],
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["events.view", "meetings.view", "schedule.view", "serving.view.own"])) return deniedResult("getCalendar");
+      const days = Math.min(92, Math.max(1, Math.round(Number(args.days) || 14)));
+      const items = await calendarRange(ctx.user, new Date(), addDays(new Date(), days));
+      const rows = (items ?? []).slice(0, 40).map((i) => [i.kind, i.title ?? "—", dayStr(i.start), i.subtitle ?? "—"]);
+      return {
+        ok: true,
+        rows: rows.length,
+        card: {
+          kind: "table",
+          title: "Unified calendar",
+          subtitle: `Next ${days} days · live`,
+          stats: [
+            { label: "Items", value: String(items.length) },
+            { label: "Events", value: String(items.filter((i) => i.kind === "event").length) },
+            { label: "Meetings", value: String(items.filter((i) => i.kind === "meeting").length) },
+          ],
+          table: { columns: ["Kind", "Title", "When", "Detail"], rows },
+        },
+        forModel: `Live calendar for the next ${days} days: ${items.length} items — ${items.filter((i) => i.kind === "event").length} events, ${items.filter((i) => i.kind === "meeting").length} meetings, ${items.filter((i) => i.kind === "serving").length} serving. ${items.slice(0, 10).map((i) => `${i.kind} ${i.title} on ${dayStr(i.start)}`).join("; ") || "nothing scheduled"}.`,
+      };
+    },
+  },
+  {
+    name: "searchWorkspace",
+    label: "Workspace search",
+    description: "LIVE cross-module search for a person, group, event, meeting, document or gift by name. Each hit is individually permission-checked by the underlying search service.",
+    argsSpec: '{ "query": "at least 2 characters" }',
+    run: async (args, ctx) => {
+      const q = String(args.query ?? "").trim();
+      if (q.length < 2) throw badRequest("query must be at least 2 characters.");
+      const hits = await globalSearch(ctx.user, q);
+      const rows = (hits ?? []).map((h) => [h.type, h.title ?? "—", h.subtitle ?? "—", h.module ?? "—"]);
+      return {
+        ok: true,
+        rows: rows.length,
+        card: {
+          kind: "table",
+          title: `Search: ${q}`,
+          subtitle: "Live, permission-filtered results",
+          table: { columns: ["Type", "Title", "Detail", "Module"], rows },
+        },
+        forModel: `Live workspace search for "${q}": ${hits.length} visible hits — ${hits.map((h) => `${h.type} "${h.title}" (${h.module})`).join("; ") || "none"}. Results outside the user's access are omitted by the search service.`,
+      };
+    },
+  },
+  {
+    name: "getServingOverview",
+    label: "Serving & rota",
+    description: "LIVE volunteer roles, upcoming serving plans, health/reliability and your own serving overview. Availability and conflict explanations remain manager-only.",
+    argsSpec: '{ "view"?: "roles|plans|health|mine" }',
+    anyOf: ["schedule.view", "serving.view.own", "schedule.assign", "serving.schedule.manage"],
+    module: "volunteers",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["schedule.view", "serving.view.own", "schedule.assign", "serving.schedule.manage"])) return deniedResult("getServingOverview");
+      const view = typeof args.view === "string" ? args.view.trim() : "plans";
+      let title = "Serving";
+      let stats: { label: string; value: string }[] = [];
+      let rows: (string | number)[][] = [];
+      if (view === "roles") {
+        const r = await listVolunteerRoles(ctx.user);
+        title = "Volunteer roles";
+        stats = [{ label: "Roles", value: String((r.items ?? []).length) }];
+        rows = (r.items ?? []).slice(0, 20).map((x) => [x.name ?? "—", x.team ?? "—", x.isActive ? "active" : "inactive"]);
+      } else if (view === "health") {
+        const r = await volunteerHealth(ctx.user);
+        title = "Volunteer health";
+        stats = [{ label: "Volunteers", value: String((r.items ?? []).length) }];
+        rows = (r.items ?? []).slice(0, 20).map((x) => [x.name ?? "—", x.servedLast90 ?? 0, x.noShows ?? 0, `${x.reliability ?? 0}%`]);
+      } else if (view === "mine") {
+        const r = await rota.myServingOverview(ctx.user);
+        title = "Your serving overview";
+        stats = [
+          { label: "Status", value: r.config?.status ?? "—" },
+          { label: "Blockouts", value: String((r.blockouts ?? []).length) },
+          { label: "Roles", value: String((r.roles ?? []).length) },
+        ];
+        rows = (r.roles ?? []).map((x) => [x.name ?? "—", x.team ?? "—"]);
+      } else {
+        const r = await listVolunteerPlans(ctx.user, {});
+        title = "Serving plans";
+        stats = [
+          { label: "Services", value: String((r.items ?? []).length) },
+          { label: "Need attention", value: String((r.items ?? []).filter((x) => x.needsAttention).length) },
+        ];
+        rows = (r.items ?? []).slice(0, 20).map((x) => [x.eventName ?? "—", dayStr(x.startsAt), `${Math.round((x.fillRate ?? 0) * 100)}%`, x.needsAttention ? "attention" : "ok"]);
+      }
+      return {
+        ok: true,
+        rows: rows.length,
+        card: { kind: "table", title, subtitle: "Live serving data", stats, table: { columns: ["Item", "Detail", "Value", "State"], rows } },
+        forModel: `Live ${title.toLowerCase()}: ${stats.map((s) => `${s.label} ${s.value}`).join("; ")}. ${rows.slice(0, 10).map((r2) => r2.join(" / ")).join("; ") || "none"}. Ground your answer in these live figures.`,
+      };
+    },
+  },
+  {
+    name: "getMyServingSchedule",
+    label: "Your serving schedule",
+    description: "The current user's own upcoming volunteer assignments. Always scoped to self.",
+    argsSpec: "{} — no arguments",
+    module: "volunteers",
+    run: async (_args, ctx) => {
+      if (!ctx.user.personId) return { ok: true, rows: 0, forModel: "The user has no linked person record, so there is no serving schedule." };
+      const me = await getPortalMe(ctx.user);
+      const items = (me.schedule ?? []) as { roleName?: string; eventName?: string; startsAt?: string | Date; status?: string }[];
+      return {
+        ok: true,
+        rows: items.length,
+        card: {
+          kind: "schedule",
+          title: "Your serving schedule",
+          subtitle: "Live, self-only",
+          table: {
+            columns: ["When", "Role", "Event", "Status"],
+            rows: items.map((a) => [dayStr(a.startsAt), a.roleName ?? "—", a.eventName ?? "—", a.status ?? "—"]),
+          },
+        },
+        forModel: `The user's live serving assignments: ${items.map((a) => `${a.roleName} at ${a.eventName ?? "event"} on ${dayStr(a.startsAt)} (${a.status})`).join("; ") || "none in the next 60 days"}.`,
+      };
+    },
+  },
+  {
+    name: "whoIsFreeToServe",
+    label: "Who's free to serve",
+    description: "LIVE volunteer availability for a date, honoring blockouts, rest windows and monthly limits (deterministic rota engine).",
+    argsSpec: '{ "date": "YYYY-MM-DD" }',
+    anyOf: ["schedule.assign", "serving.schedule.manage"],
+    module: "volunteers",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["schedule.assign", "serving.schedule.manage"])) return deniedResult("whoIsFreeToServe");
+      const date = String(args.date ?? "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw badRequest('date must be "YYYY-MM-DD".');
+      const res = await rota.whoIsFree(ctx.user, date);
+      const items = res.items ?? [];
+      return {
+        ok: true,
+        rows: items.length,
+        card: {
+          kind: "serving",
+          title: `Availability — ${date}`,
+          subtitle: `${items.filter((i) => i.available).length} of ${res.rosterSize ?? items.length} available`,
+          table: {
+            columns: ["Volunteer", "Roles", "Status"],
+            rows: items.slice(0, 20).map((i) => [i.name ?? "—", i.roleNames?.join(", ") || "any", i.available ? "available" : i.reason ?? "unavailable"]),
+          },
+        },
+        forModel: `Live rota availability on ${date}: ${items.map((i) => `${i.name} (${i.roleNames?.join("/") || "any role"}) — ${i.available ? "AVAILABLE" : i.reason ?? "unavailable"}`).join("; ") || "no roster volunteers configured"}. These are engine constraints, not opinions.`,
+      };
+    },
+  },
+  {
+    name: "explainRotaSlot",
+    label: "Explain rota slot",
+    description: "Explain why a rota slot is unfilled or why a volunteer was/wasn't chosen — grounded strictly in real constraint data (blockouts, rest windows, limits, fairness).",
+    argsSpec: '{ "eventId": "...", "roleId": "..." }',
+    anyOf: ["schedule.assign", "serving.schedule.manage"],
+    module: "volunteers",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["schedule.assign", "serving.schedule.manage"])) return deniedResult("explainRotaSlot");
+      const eventId = String(args.eventId ?? "");
+      const roleId = String(args.roleId ?? "");
+      if (!eventId || !roleId) throw badRequest("eventId and roleId are required.");
+      const x = await rota.explainSlot(ctx.user.orgId, eventId, roleId);
+      const rows: (string | number)[][] = x.chosen
+        ? [[x.chosen.name ?? "chosen", `last served ${x.chosen.daysSinceLastServed ?? "never"}, ${x.chosen.servesLast90 ?? 0}× in 90d, ${x.chosen.servesThisMonth ?? 0}/${x.chosen.maxTimesPerMonth ?? 0} this month`], ...(x.exclusions ?? []).map((e) => [e.name ?? "—", e.reason ?? "—"])]
+        : (x.exclusions ?? []).map((e) => [e.name ?? "—", e.reason ?? "—"]);
+      return {
+        ok: true,
+        rows: rows.length,
+        card: { kind: "serving", title: `${x.roleName ?? "Role"} — ${x.eventName ?? "event"}`, subtitle: x.chosen ? "Filled" : "Unfilled", table: { columns: ["Volunteer", "Reason"], rows } },
+        forModel: `Live rota explanation for "${x.roleName}" on "${x.eventName}": ${(x.facts ?? []).join(" ")} Summarize faithfully — do not invent reasons or names beyond this list.`,
+      };
+    },
+  },
   {
     name: "getHouseholdFamily",
     label: "Family / household",
@@ -1279,6 +2145,11 @@ export function suggestedPromptsFor(user: SessionUser): string[] {
   }
   if (can(user, "giving.view.all")) prompts.push("Show the giving trend for the last 6 months");
   if (can(user, "events.view")) prompts.push("What's coming up on the church calendar?");
+  if (can(user, "checkin.view")) prompts.push("Which check-in sessions are open right now?");
+  if (can(user, "pipeline.view")) prompts.push("Who is stalled in the follow-up pipeline?");
+  if (can(user, "documents.view")) prompts.push("Find our policy documents");
+  if (can(user, "meetings.view")) prompts.push("What meetings are coming up?");
+  if (can(user, "celebrations.view")) prompts.push("Any birthdays or anniversaries this week?");
   prompts.push("What does the Bible say about anxiety?");
   prompts.push("I'm going through a hard season, can we talk?");
   return prompts.slice(0, 6);

@@ -133,5 +133,5 @@ Analyze the user's message and decide which tools (if any) are needed to answer 
 
 Respond with STRICT JSON only — no prose, no code fences:
   {"tool_calls": [{"tool": "<name>", "arguments": { ... }}]}
-Use an empty array when no tool is needed (general conversation, follow-ups that need no new data, Bible questions you will answer after lookup). Call a tool at most once per turn. Choose the SINGLE most relevant tool per data need; never request a tool that is not listed above. Arguments must match the tool's argument spec.`;
+Use an empty array ONLY for general conversation, emotional support or follow-ups that need no new facts. If the question asks about a CURRENT count, list, status, record, schedule, balance or "this week/today/now", you MUST call the matching live tool — never answer from memory or from earlier turns. Call a tool at most once per turn. Choose the SINGLE most relevant tool per data need; never request a tool that is not listed above. Arguments must match the tool's argument spec.`;
 }
