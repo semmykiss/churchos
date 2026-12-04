@@ -6,6 +6,7 @@ import { ShepherdMark } from "./shepherd-logo";
 import { useAiToolSchema } from "./hooks/useAiToolSchema";
 import { moduleLevel } from "@/lib/types";
 import type { SessionUser } from "@/lib/types";
+import type { AiScreenContext } from "./types";
 
 /**
  * AiLauncherButton — the ONLY element injected into the root app shell
@@ -16,16 +17,32 @@ import type { SessionUser } from "@/lib/types";
 
 const AiChatPanel = dynamic(() => import("./AiChatPanel"), { ssr: false });
 
-export default function AiLauncherButton({ user }: { user: SessionUser }) {
+export default function AiLauncherButton({ user, module }: { user: SessionUser; module?: string }) {
   const [open, setOpen] = useState(false);
+  const [screen, setScreen] = useState<AiScreenContext>({});
   const info = useAiToolSchema(true);
+
+  function captureScreen(detail?: unknown): AiScreenContext {
+    const d = detail && typeof detail === "object" ? (detail as Partial<AiScreenContext>) : {};
+    const hash = typeof window === "undefined" ? "" : window.location.hash;
+    return {
+      module: d.module ?? module,
+      pathname: d.pathname ?? (typeof window === "undefined" ? undefined : `${window.location.pathname}${hash}`),
+      entityId: d.entityId ?? /^#\/people\/([\w-]+)/.exec(hash)?.[1] ?? null,
+      tab: d.tab ?? null,
+    };
+  }
 
   // sidebar "Ask Shepherd" item + other surfaces dispatch this window event
   useEffect(() => {
-    const onOpen = () => setOpen(true);
+    const onOpen = (e: Event) => {
+      setScreen(captureScreen((e as CustomEvent).detail));
+      setOpen(true);
+    };
     window.addEventListener("chms:ai:open", onOpen);
     return () => window.removeEventListener("chms:ai:open", onOpen);
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [module]);
 
   // Escape closes the panel
   useEffect(() => {
@@ -43,7 +60,7 @@ export default function AiLauncherButton({ user }: { user: SessionUser }) {
   return (
     <>
       <button
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => { setScreen(captureScreen()); setOpen((v) => !v); }}
         aria-label={open ? "Close AI assistant" : "Open AI assistant"}
         title={`${info.data.assistantName} — AI assistant`}
         className="fixed bottom-5 right-5 z-50 flex h-14 w-14 items-center justify-center rounded-full border border-border/60 brand-gradient text-primary-foreground shadow-lg transition-transform hover:scale-105 active:scale-95 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40 no-print"
@@ -56,7 +73,7 @@ export default function AiLauncherButton({ user }: { user: SessionUser }) {
         </span>
       </button>
 
-      {open ? <AiChatPanel user={user} onClose={() => setOpen(false)} /> : null}
+      {open ? <AiChatPanel user={user} context={screen} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }

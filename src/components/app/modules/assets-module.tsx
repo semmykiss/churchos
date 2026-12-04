@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { api, ApiError, qs } from "@/lib/api";
 import {
   fmtDate,
@@ -27,9 +28,7 @@ import {
   EmptyState,
   ErrorBlock,
   LoadingBlock,
-  PageHeader,
   Section,
-  StatCard,
   useApiQuery,
   type ModuleProps,
 } from "@/components/app/shared";
@@ -221,6 +220,7 @@ export default function AssetsModule({ user }: ModuleProps) {
   const [category, setCategory] = useState("");
   const [condition, setCondition] = useState("");
   const [status, setStatus] = useState("");
+  const [bookingFilter, setBookingFilter] = useState("all");
   const debouncedSearch = useDebouncedValue(search, 350);
 
   // dialogs — forms remount (key) on every open so field state re-initializes
@@ -259,6 +259,24 @@ export default function AssetsModule({ user }: ModuleProps) {
     [bookings]
   );
   const hasFilters = !!(search || category || condition || status);
+  const pendingCount = bookings.filter((b) => b.status === "pending").length;
+
+  // The bookings tab has its own status filter without a second network call.
+  const filteredBookingsQ = useMemo(() => ({
+    ...bookingsQ,
+    data: bookingsQ.data
+      ? {
+          ...bookingsQ.data,
+          items:
+            bookingFilter === "all"
+              ? bookingsQ.data.items
+              : bookingsQ.data.items.filter((b) => b.status === bookingFilter),
+        }
+      : bookingsQ.data,
+  }), [bookingsQ, bookingFilter]);
+
+  const clearFilters = () => { setSearch(""); setCategory(""); setCondition(""); setStatus(""); };
+  const openCategory = (key: string) => { setCategory(key); setTab("register"); };
 
   const deleteMut = useMutation({
     mutationFn: (id: string) => api.del(`/assets/${id}`),
@@ -283,160 +301,369 @@ export default function AssetsModule({ user }: ModuleProps) {
   const disposeTarget = items.find((a) => a.id === disposeId) ?? null;
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Assets & Facilities"
-        description="Track church equipment, vehicles, instruments and rooms — with maintenance history and a booking approval workflow."
-        actions={
-          <>
-            <Button variant="outline" size="sm" onClick={() => openBooking(null)} className="gap-2">
-              <CalendarPlus className="h-4 w-4" /> Book asset
-            </Button>
-            {canCreate && (
-              <Button size="sm" onClick={openCreate} className="gap-2">
-                <Plus className="h-4 w-4" /> Add asset
-              </Button>
-            )}
-          </>
-        }
-      />
-
-      {/* Stats */}
-      {listQ.isLoading ? (
-        <LoadingBlock label="Loading register…" />
-      ) : listQ.isError ? (
-        <ErrorBlock error={listQ.error} />
-      ) : stats ? (
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <StatCard label="Total assets" value={stats.total.toLocaleString()} icon={Package} sub={`${stats.byStatus.active ?? 0} active`} tone="default" />
-          <StatCard label="Total value" value={fmtMoney(stats.totalValueCents)} icon={Wallet} sub="current values" tone="positive" />
-          <StatCard label="Needs attention" value={stats.needsAttention.toLocaleString()} icon={AlertTriangle} sub="damaged · in maintenance" tone={stats.needsAttention > 0 ? "warning" : "default"} />
-          <StatCard label="Upcoming bookings" value={upcoming.toLocaleString()} icon={CalendarRange} sub="pending or approved" tone="violet" />
-        </div>
-      ) : null}
-
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="register" className="gap-1.5"><Package className="h-4 w-4" /> Register</TabsTrigger>
-          <TabsTrigger value="bookings" className="gap-1.5">
-            <CalendarRange className="h-4 w-4" /> Bookings
-            {bookings.some((b) => b.status === "pending") && (
-              <Badge variant="outline" className="ml-1 border-transparent bg-warning-bg px-1.5 text-[10px] font-semibold text-warning">
-                {bookings.filter((b) => b.status === "pending").length}
-              </Badge>
-            )}
-          </TabsTrigger>
-        </TabsList>
-
-        {/* ── Register tab ─────────────────────────────────────────────── */}
-        <TabsContent value="register" className="space-y-4">
-          <Card>
-            <CardContent className="flex flex-col gap-2 p-4 sm:flex-row sm:flex-wrap sm:items-center">
-              <div className="relative flex-1 sm:min-w-[240px]">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="Search name, tag, location, custodian…"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="h-9 pl-9"
-                  aria-label="Search assets"
-                />
-              </div>
-              <Select value={category} onValueChange={setCategory}>
-                <SelectTrigger className="h-9 sm:w-44" aria-label="Filter by category">
-                  <Filter className="mr-1.5 h-3.5 text-muted-foreground" />
-                  <SelectValue placeholder="Category" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__all">All categories</SelectItem>
-                  {CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              <Select value={condition} onValueChange={setCondition}>
-                <SelectTrigger className="h-9 sm:w-40" aria-label="Filter by condition">
-                  <SelectValue placeholder="Condition" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__all">All conditions</SelectItem>
-                  {CONDITIONS.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              <Select value={status} onValueChange={setStatus}>
-                <SelectTrigger className="h-9 sm:w-40" aria-label="Filter by status">
-                  <SelectValue placeholder="Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__all">All statuses</SelectItem>
-                  {STATUSES.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              {hasFilters && (
-                <Button variant="ghost" size="sm" className="gap-2" onClick={() => { setSearch(""); setCategory(""); setCondition(""); setStatus(""); }}>
-                  <X className="h-3.5 w-3.5" /> Reset
-                </Button>
-              )}
-            </CardContent>
-          </Card>
-
-          {listQ.isLoading ? (
-            <LoadingBlock label="Loading assets…" />
-          ) : listQ.isError ? (
-            <ErrorBlock error={listQ.error} />
-          ) : items.length === 0 ? (
-            <Card>
-              <EmptyState
-                icon={Package}
-                title={hasFilters ? "No assets match your filters" : "No assets registered yet"}
-                description={hasFilters ? "Try adjusting the search or filters." : canCreate ? "Add your first asset to start tracking church equipment." : "Ask a church administrator to register assets."}
-                action={canCreate && !hasFilters ? (
-                  <Button size="sm" className="gap-2" onClick={openCreate}>
-                    <Plus className="h-4 w-4" /> Add asset
-                  </Button>
-                ) : undefined}
-              />
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {items.map((a) => (
-                <AssetCard
-                  key={a.id}
-                  asset={a}
-                  canEdit={canEdit}
-                  canDelete={canDelete}
-                  onView={() => setDetailId(a.id)}
-                  onEdit={() => openEdit(a.id)}
-                  onDelete={() => setDeleteId(a.id)}
-                  onPostGl={() => postGlMut.mutate(a.id)}
-                  postGlPending={postGlMut.isPending && postGlMut.variables === a.id}
-                  onDispose={() => { setDisposeId(a.id); setDisposeKey((k) => k + 1); }}
-                />
-              ))}
+    <div className="flex min-h-0 flex-col gap-5">
+      {/* ── Hero ──────────────────────────────────────────────────────────── */}
+      <header className="relative overflow-hidden rounded-[1.75rem] border border-border bg-surface shadow-xs">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(120% 160% at 0% 0%, rgba(47,91,224,0.10), transparent 55%), radial-gradient(90% 130% at 100% 0%, rgba(124,58,237,0.09), transparent 60%)",
+          }}
+        />
+        <div className="relative flex flex-col gap-5 px-5 py-5 sm:px-6 sm:py-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-primary">
+                <Package className="h-3 w-3" aria-hidden /> Operations
+              </span>
+              <h1 className="mt-3 font-display text-[1.9rem] font-semibold leading-none tracking-[-0.02em] text-ink">
+                Assets &amp; facilities
+              </h1>
+              <p className="mt-2 max-w-xl text-sm leading-relaxed text-ink-secondary">
+                Every room, vehicle, instrument and device — accountable from acquisition to disposal.
+              </p>
             </div>
-          )}
-        </TabsContent>
-
-        {/* ── Bookings tab ─────────────────────────────────────────────── */}
-        <TabsContent value="bookings" className="space-y-4">
-          <Section
-            title="Booking requests"
-            description="Anyone with access can request an asset; editors approve or decline before use."
-            icon={CalendarRange}
-            actions={
-              <Button size="sm" variant="outline" className="gap-2" onClick={() => openBooking(null)}>
-                <CalendarPlus className="h-4 w-4" /> New booking
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button type="button" variant="outline" size="sm" className="h-10 gap-2" onClick={() => { setBookingFilter("all"); openBooking(null); }}>
+                <CalendarPlus className="h-4 w-4" aria-hidden /> Book asset
               </Button>
-            }
-          >
-            <BookingsPanel
-              q={bookingsQ}
-              canEdit={canEdit}
-              canDelete={canDelete}
-              onChanged={invalidate}
-              onBookAgain={(assetId) => openBooking(assetId)}
-            />
-          </Section>
-        </TabsContent>
-      </Tabs>
+              {canCreate ? (
+                <Button type="button" size="sm" className="h-10 gap-2" onClick={openCreate}>
+                  <Plus className="h-4 w-4" aria-hidden /> Add asset
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+            {[
+              {
+                key: "total", label: "Total assets", icon: Package, tone: "text-primary",
+                value: (stats?.total ?? 0).toLocaleString(),
+                sub: `${stats?.byStatus?.active ?? 0} active · ${items.length} shown`,
+                onClick: () => { clearFilters(); setTab("register"); },
+              },
+              {
+                key: "value", label: "Portfolio value", icon: Wallet, tone: "text-success",
+                value: fmtMoney(stats?.totalValueCents ?? 0),
+                sub: "current book value",
+                onClick: () => setTab("register"),
+              },
+              {
+                key: "attention", label: "Needs attention", icon: AlertTriangle, tone: "text-warning",
+                value: (stats?.needsAttention ?? 0).toLocaleString(),
+                sub: "damaged or in maintenance",
+                onClick: () => { setCondition(""); setStatus("in_maintenance"); setTab("register"); },
+              },
+              {
+                key: "pending", label: "Pending approvals", icon: CalendarRange, tone: "text-violet",
+                value: pendingCount.toLocaleString(),
+                sub: `${upcoming.toLocaleString()} upcoming bookings`,
+                onClick: () => { setBookingFilter("pending"); setTab("bookings"); },
+              },
+            ].map((p) => {
+              const Icon = p.icon;
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={p.onClick}
+                  className="group rounded-xl border border-border bg-surface/85 px-3.5 py-2.5 text-left backdrop-blur transition-colors hover:border-border-strong hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
+                    <Icon className={cn("h-3 w-3", p.tone)} aria-hidden /> <span className="truncate">{p.label}</span>
+                  </span>
+                  <span className="mt-1 block font-display text-lg font-semibold tabular-nums leading-tight text-ink">{p.value}</span>
+                  <span className="mt-0.5 block truncate text-[10px] text-ink-muted" title={p.sub}>{p.sub}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 items-start gap-5">
+        {/* Section rail */}
+        <aside className="sticky top-20 hidden w-56 shrink-0 xl:block">
+          <nav aria-label="Asset sections" className="rounded-2xl border border-border bg-surface p-1.5 shadow-xs">
+            <div className="py-1 first:pt-0">
+              <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted">Manage</p>
+              <ul className="space-y-0.5">
+                {[
+                  { key: "register", label: "Register", icon: Package, badge: stats?.total ?? 0 },
+                  { key: "bookings", label: "Bookings", icon: CalendarRange, badge: pendingCount },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  const active = tab === item.key;
+                  return (
+                    <li key={item.key}>
+                      <button
+                        type="button"
+                        onClick={() => setTab(item.key)}
+                        aria-current={active ? "page" : undefined}
+                        className={cn(
+                          "flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition-colors",
+                          active ? "bg-primary font-medium text-primary-foreground shadow-xs" : "text-ink-secondary hover:bg-surface-sunken hover:text-ink",
+                        )}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                        {item.badge > 0 ? (
+                          <span className={cn(
+                            "rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
+                            active ? "bg-white/20 text-white" : "bg-surface-sunken text-ink-muted",
+                          )}>{item.badge}</span>
+                        ) : null}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+            <div className="border-t py-1 last:pb-0">
+              <p className="px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted">Collections</p>
+              <ul className="space-y-0.5">
+                {CATEGORIES.map((c) => {
+                  const Icon = c.icon;
+                  const active = tab === "register" && category === c.value;
+                  return (
+                    <li key={c.value}>
+                      <button
+                        type="button"
+                        onClick={() => openCategory(c.value)}
+                        aria-current={active ? "page" : undefined}
+                        className={cn(
+                          "flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[13px] transition-colors",
+                          active ? "bg-primary font-medium text-primary-foreground shadow-xs" : "text-ink-secondary hover:bg-surface-sunken hover:text-ink",
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                        <span className="min-w-0 flex-1 truncate">{c.label}</span>
+                        <span className={cn("text-[10px] tabular-nums", active ? "text-white/80" : "text-ink-muted")}>
+                          {stats?.byCategory?.[c.value] ?? 0}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </nav>
+        </aside>
+
+        <div className="min-w-0 flex-1">
+          {/* Mobile / tablet section chips */}
+          <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 xl:hidden" role="group" aria-label="Asset sections">
+            {[
+              { key: "register", label: "Register", icon: Package },
+              { key: "bookings", label: "Bookings", icon: CalendarRange },
+              ...CATEGORIES.map((c) => ({ key: `cat:${c.value}`, label: c.label, icon: c.icon })),
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = item.key === "register" ? tab === "register" && !category
+                : item.key === "bookings" ? tab === "bookings"
+                : tab === "register" && item.key === `cat:${category}`;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => item.key.startsWith("cat:") ? openCategory(item.key.slice(4)) : (setTab(item.key), setCategory(""))}
+                  aria-pressed={active}
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
+                    active ? "bg-primary text-primary-foreground shadow-xs" : "border border-border bg-surface text-ink-secondary hover:border-border-strong hover:text-ink",
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden /> {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <Tabs value={tab} onValueChange={setTab} className="min-h-0">
+            <TabsList aria-label="Asset sections" className="sr-only">
+              <TabsTrigger value="register">Register</TabsTrigger>
+              <TabsTrigger value="bookings">Bookings</TabsTrigger>
+            </TabsList>
+
+            {/* Report-style sticky bar */}
+            <div className="sticky top-20 z-30 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-surface/95 px-4 py-3 shadow-xs backdrop-blur">
+              <div className="min-w-0">
+                <h2 className="font-display text-lg font-semibold tracking-[-0.01em] text-ink">
+                  {tab === "register" ? "Asset register" : "Booking schedule"}
+                </h2>
+                <p className="mt-0.5 text-xs leading-snug text-ink-muted">
+                  {tab === "register"
+                    ? "Search, filter and inspect the church's fixed assets."
+                    : "Requests for rooms, vehicles and equipment — approved before use."}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {pendingCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => { setBookingFilter("pending"); setTab("bookings"); }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-warning-bg px-2.5 py-1 text-[11px] font-semibold text-warning"
+                  >
+                    <CalendarRange className="h-3 w-3" aria-hidden /> {pendingCount} awaiting approval
+                  </button>
+                ) : (
+                  <Badge variant="outline" className="h-9 gap-1.5 rounded-full px-3 text-[11px] font-medium text-ink-muted">
+                    <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden /> Live register
+                  </Badge>
+                )}
+              </div>
+            </div>
+
+            {/* ── Register tab ─────────────────────────────────────────────── */}
+            <TabsContent value="register" className="mt-4 space-y-3 outline-none">
+              <div className="sticky top-[7.5rem] z-20 flex flex-col gap-2 rounded-2xl border border-border bg-surface/95 p-2.5 shadow-xs backdrop-blur">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative min-w-44 flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                    <Input
+                      placeholder="Search name, tag, location, custodian…"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      className="h-9 rounded-full pl-9"
+                      aria-label="Search assets"
+                    />
+                  </div>
+                  <Select value={category || "__all"} onValueChange={(v) => setCategory(v === "__all" ? "" : v)}>
+                    <SelectTrigger className="h-9 w-auto gap-1.5 rounded-full px-3 text-xs" aria-label="Filter by category">
+                      <Filter className="h-3.5 w-3.5 text-ink-muted" />
+                      <SelectValue placeholder="Category" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__all">All categories</SelectItem>
+                      {CATEGORIES.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Select value={condition || "__all"} onValueChange={(v) => setCondition(v === "__all" ? "" : v)}>
+                    <SelectTrigger className="h-9 w-auto min-w-28 rounded-full px-3 text-xs" aria-label="Filter by condition">
+                      <SelectValue placeholder="Condition" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__all">All conditions</SelectItem>
+                      {CONDITIONS.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Select value={status || "__all"} onValueChange={(v) => setStatus(v === "__all" ? "" : v)}>
+                    <SelectTrigger className="h-9 w-auto min-w-28 rounded-full px-3 text-xs" aria-label="Filter by status">
+                      <SelectValue placeholder="Status" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__all">All statuses</SelectItem>
+                      {STATUSES.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  {hasFilters ? (
+                    <Button variant="ghost" size="sm" className="h-9 gap-1.5 rounded-full px-3 text-xs" onClick={clearFilters}>
+                      <X className="h-3.5 w-3.5" /> Reset
+                    </Button>
+                  ) : null}
+                </div>
+                {hasFilters ? (
+                  <div className="flex flex-wrap items-center gap-1.5 px-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">Active</span>
+                    {search ? <button type="button" onClick={() => setSearch("")} className="rounded-full bg-surface-sunken px-2 py-0.5 text-[10.5px] text-ink-secondary">“{search}” ×</button> : null}
+                    {category ? <button type="button" onClick={() => setCategory("")} className="rounded-full bg-surface-sunken px-2 py-0.5 text-[10.5px] text-ink-secondary">{categoryLabel(category)} ×</button> : null}
+                    {condition ? <button type="button" onClick={() => setCondition("")} className="rounded-full bg-surface-sunken px-2 py-0.5 text-[10.5px] capitalize text-ink-secondary">{condition} ×</button> : null}
+                    {status ? <button type="button" onClick={() => setStatus("")} className="rounded-full bg-surface-sunken px-2 py-0.5 text-[10.5px] text-ink-secondary">{ASSET_STATUS_LABELS[status] ?? status} ×</button> : null}
+                  </div>
+                ) : null}
+              </div>
+
+              {listQ.isLoading ? (
+                <LoadingBlock label="Loading assets…" />
+              ) : listQ.isError ? (
+                <ErrorBlock error={listQ.error} />
+              ) : items.length === 0 ? (
+                <Card>
+                  <EmptyState
+                    icon={Package}
+                    title={hasFilters ? "No assets match your filters" : "No assets registered yet"}
+                    description={hasFilters ? "Try adjusting the search or filters." : canCreate ? "Add your first asset to start tracking church equipment." : "Ask a church administrator to register assets."}
+                    action={canCreate && !hasFilters ? (
+                      <Button size="sm" className="gap-2" onClick={openCreate}>
+                        <Plus className="h-4 w-4" /> Add asset
+                      </Button>
+                    ) : undefined}
+                  />
+                </Card>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between px-1">
+                    <p className="text-[11px] tabular-nums text-ink-muted">
+                      {items.length} asset{items.length === 1 ? "" : "s"} · {fmtMoney(stats?.totalValueCents ?? 0)} portfolio value
+                    </p>
+                    <p className="text-[11px] text-ink-muted">Open a card for maintenance &amp; GL history</p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+                    {items.map((a) => (
+                      <AssetCard
+                        key={a.id}
+                        asset={a}
+                        canEdit={canEdit}
+                        canDelete={canDelete}
+                        onView={() => setDetailId(a.id)}
+                        onEdit={() => openEdit(a.id)}
+                        onDelete={() => setDeleteId(a.id)}
+                        onPostGl={() => postGlMut.mutate(a.id)}
+                        postGlPending={postGlMut.isPending && postGlMut.variables === a.id}
+                        onDispose={() => { setDisposeId(a.id); setDisposeKey((k) => k + 1); }}
+                        onBook={() => openBooking(a.id)}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+            </TabsContent>
+
+            {/* ── Bookings tab ─────────────────────────────────────────────── */}
+            <TabsContent value="bookings" className="mt-4 space-y-3 outline-none">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter bookings">
+                  {[
+                    { key: "all", label: "All" },
+                    { key: "pending", label: "Pending" },
+                    { key: "approved", label: "Approved" },
+                    { key: "declined", label: "Declined" },
+                    { key: "cancelled", label: "Cancelled" },
+                  ].map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setBookingFilter(f.key)}
+                      aria-pressed={bookingFilter === f.key}
+                      className={cn(
+                        "rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors",
+                        bookingFilter === f.key
+                          ? "bg-primary text-primary-foreground shadow-xs"
+                          : "border border-border bg-surface text-ink-secondary hover:border-border-strong hover:text-ink",
+                      )}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <Button size="sm" variant="outline" className="h-9 gap-2 rounded-full text-xs" onClick={() => openBooking(null)}>
+                  <CalendarPlus className="h-3.5 w-3.5" aria-hidden /> New booking
+                </Button>
+              </div>
+              <BookingsPanel
+                q={filteredBookingsQ}
+                canEdit={canEdit}
+                canDelete={canDelete}
+                onChanged={invalidate}
+                onBookAgain={(assetId) => openBooking(assetId)}
+              />
+            </TabsContent>
+          </Tabs>
+        </div>
+      </div>
 
       {/* dialogs */}
       <AssetDetailDialog
@@ -487,7 +714,7 @@ export default function AssetsModule({ user }: ModuleProps) {
 
 /* ───────────────────────────── asset card ───────────────────────────── */
 
-function AssetCard({ asset, canEdit, canDelete, onView, onEdit, onDelete, onPostGl, postGlPending, onDispose }: {
+function AssetCard({ asset, canEdit, canDelete, onView, onEdit, onDelete, onPostGl, postGlPending, onDispose, onBook }: {
   asset: AssetDTO;
   canEdit: boolean;
   canDelete: boolean;
@@ -497,30 +724,39 @@ function AssetCard({ asset, canEdit, canDelete, onView, onEdit, onDelete, onPost
   onPostGl: () => void;
   postGlPending: boolean;
   onDispose: () => void;
+  onBook: () => void;
 }) {
   const Icon = CATEGORY_ICONS[asset.category] ?? Package;
   const valueCents = asset.currentValueCents ?? asset.purchaseCostCents;
   const costed = (asset.purchaseCostCents ?? 0) > 0;
   const glActionable = costed && !asset.acquisitionPosted && asset.status !== "disposed";
   return (
-    <Card className="group transition-all hover:shadow-md">
-      <CardContent className="space-y-3 p-4">
+    <Card className="group flex flex-col rounded-xl border-border bg-surface shadow-xs transition-all duration-150 hover:-translate-y-0.5 hover:border-border-strong hover:shadow-sm">
+      <CardContent className="flex flex-1 flex-col gap-2.5 p-3.5">
         <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted text-ink-muted">
-              <Icon className="h-5 w-5" aria-hidden />
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", CATEGORY_BADGE[asset.category] ?? "bg-muted text-ink-muted")}>
+              <Icon className="h-4 w-4" aria-hidden />
             </span>
             <div className="min-w-0">
-              <button onClick={onView} className="block max-w-full truncate text-left font-medium text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" aria-label={`View ${asset.name}`}>
+              <button
+                type="button"
+                onClick={onView}
+                className="block max-w-full truncate text-left font-display text-[13.5px] font-semibold tracking-tight text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={`View ${asset.name}`}
+                title={asset.name}
+              >
                 {asset.name}
               </button>
-              {asset.tag && <p className="truncate text-xs text-muted-foreground">Tag {asset.tag}</p>}
+              <p className="truncate text-[11px] text-ink-muted" title={asset.tag ?? undefined}>
+                {asset.tag ? `Tag ${asset.tag}` : categoryLabel(asset.category)}
+              </p>
             </div>
           </div>
           {(canEdit || canDelete) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" aria-label={`Actions for ${asset.name}`}>
+                <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0 rounded-full" aria-label={`Actions for ${asset.name}`}>
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
@@ -550,33 +786,46 @@ function AssetCard({ asset, canEdit, canDelete, onView, onEdit, onDelete, onPost
           <DotBadge label={categoryLabel(asset.category)} className={CATEGORY_BADGE[asset.category]} />
           <DotBadge label={asset.condition[0].toUpperCase() + asset.condition.slice(1)} className={CONDITION_BADGE[asset.condition]} />
           <DotBadge label={ASSET_STATUS_LABELS[asset.status] ?? asset.status} className={ASSET_STATUS_BADGE[asset.status]} />
-          {asset.acquisitionPosted && (
+          {asset.acquisitionPosted ? (
             <DotBadge label="In GL" className="bg-success-bg text-success border-transparent" />
-          )}
-          {glActionable && (
-            <DotBadge label="Not in GL" className="bg-muted text-muted-foreground border-transparent" />
-          )}
+          ) : glActionable ? (
+            <DotBadge label="Not in GL" className="bg-surface-sunken text-ink-muted border-transparent" />
+          ) : null}
         </div>
 
-        <div className="grid grid-cols-1 gap-1 text-xs text-muted-foreground">
-          {asset.location && <p className="flex items-center gap-1.5"><MapPin className="h-3 w-3" aria-hidden /> {asset.location}</p>}
-          {asset.custodianName && <p className="flex items-center gap-1.5"><UserCircle className="h-3 w-3" aria-hidden /> {asset.custodianName}</p>}
-          {asset.acquiredAt && <p className="flex items-center gap-1.5"><CalendarRange className="h-3 w-3" aria-hidden /> Acquired {fmtDate(asset.acquiredAt)}</p>}
+        <div className="grid grid-cols-1 gap-0.5 text-[11px] text-ink-muted">
+          {asset.location && <p className="flex items-center gap-1.5"><MapPin className="h-3 w-3 shrink-0" aria-hidden /> <span className="truncate">{asset.location}</span></p>}
+          {asset.custodianName && <p className="flex items-center gap-1.5"><UserCircle className="h-3 w-3 shrink-0" aria-hidden /> <span className="truncate">{asset.custodianName}</span></p>}
+          {asset.acquiredAt && <p className="flex items-center gap-1.5"><CalendarRange className="h-3 w-3 shrink-0" aria-hidden /> Acquired {fmtDate(asset.acquiredAt)}</p>}
           {asset.status === "disposed" && asset.disposedAt && (
-            <p className="flex items-center gap-1.5"><Send className="h-3 w-3" aria-hidden /> Disposed {fmtDate(asset.disposedAt)}{asset.disposedByName ? ` · by ${asset.disposedByName}` : ""}</p>
+            <p className="flex items-center gap-1.5"><Send className="h-3 w-3 shrink-0" aria-hidden /> Disposed {fmtDate(asset.disposedAt)}{asset.disposedByName ? ` · by ${asset.disposedByName}` : ""}</p>
           )}
         </div>
 
-        {valueCents != null && (
-          <div className="border-t pt-2 text-sm font-semibold tabular-nums text-ink">{fmtMoney(valueCents)}</div>
-        )}
-        {asset.status === "disposed" && (
-          <p className="text-xs tabular-nums text-muted-foreground">
-            {(asset.disposalProceedsCents ?? 0) > 0
-              ? `Sold for ${fmtMoney(asset.disposalProceedsCents ?? 0)} · book value ${fmtMoney(asset.disposalBookValueCents ?? 0)}`
-              : `Written off · book value ${fmtMoney(asset.disposalBookValueCents ?? 0)}`}
-          </p>
-        )}
+        <div className="mt-auto flex items-center justify-between gap-2 border-t border-border pt-2">
+          <div className="min-w-0">
+            {valueCents != null ? (
+              <p className="font-display text-sm font-semibold tabular-nums text-ink">{fmtMoney(valueCents)}</p>
+            ) : null}
+            {asset.status === "disposed" ? (
+              <p className="truncate text-[10px] tabular-nums text-ink-muted">
+                {(asset.disposalProceedsCents ?? 0) > 0
+                  ? `Sold for ${fmtMoney(asset.disposalProceedsCents ?? 0)} · book ${fmtMoney(asset.disposalBookValueCents ?? 0)}`
+                  : `Written off · book ${fmtMoney(asset.disposalBookValueCents ?? 0)}`}
+              </p>
+            ) : null}
+          </div>
+          {(asset.status === "active" || asset.status === "in_maintenance") ? (
+            <button
+              type="button"
+              onClick={onBook}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border px-2 text-[10.5px] font-medium text-ink-secondary transition-colors hover:border-border-strong hover:bg-surface-sunken hover:text-ink"
+              aria-label={`Book ${asset.name}`}
+            >
+              <CalendarPlus className="h-3 w-3" aria-hidden /> Book
+            </button>
+          ) : null}
+        </div>
       </CardContent>
     </Card>
   );
@@ -658,10 +907,10 @@ function BookingsPanel({ q, canEdit, canDelete, onChanged, onBookAgain }: {
   return (
     <>
       {/* desktop table */}
-      <Card className="hidden sm:block">
+      <Card className="hidden overflow-hidden rounded-xl border-border bg-surface shadow-xs sm:block">
         <CardContent className="p-0">
           <Table>
-            <TableHeader>
+            <TableHeader className="sticky top-0 z-10 [&_th]:bg-surface">
               <TableRow className="hover:bg-transparent">
                 <TableHead className="pl-4">Asset</TableHead>
                 <TableHead>Title</TableHead>

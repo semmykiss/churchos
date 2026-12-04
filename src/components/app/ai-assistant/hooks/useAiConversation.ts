@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
-import type { AiConversationItem, AiMsg, AiStreamEvent } from "../types";
+import type { AiConversationItem, AiMsg, AiScreenContext, AiStreamEvent } from "../types";
 
 /**
  * useAiConversation — conversation lifecycle + SSE streaming for Shepherd.
@@ -95,7 +95,7 @@ export function useAiConversation(panelOpen: boolean) {
   }
 
   const send = useCallback(
-    async (content: string) => {
+    async (content: string, context?: AiScreenContext) => {
       const text = content.trim();
       if (!text || streaming) return;
       setStreaming(true);
@@ -121,7 +121,10 @@ export function useAiConversation(panelOpen: boolean) {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ content: text }),
+          body: JSON.stringify({
+            content: text,
+            ...(context?.module ? { context } : {}),
+          }),
           signal: controller.signal,
         });
         if (!res.ok || !res.body) {

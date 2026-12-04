@@ -11,12 +11,13 @@ import { ShepherdAvatar } from "./shepherd-logo";
 import { useAiConversation } from "./hooks/useAiConversation";
 import { useAiToolSchema } from "./hooks/useAiToolSchema";
 import type { SessionUser } from "@/lib/types";
+import type { AiScreenContext } from "./types";
 
 /**
  * AiChatPanel — the slide-over Shepherd surface. Blends with the app's ink
  * theme: neutral header, ink accents, report cards — no off-palette colors.
  */
-export default function AiChatPanel({ user, onClose }: { user: SessionUser; onClose: () => void }) {
+export default function AiChatPanel({ user, context, onClose }: { user: SessionUser; context?: AiScreenContext; onClose: () => void }) {
   const [input, setInput] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -30,7 +31,7 @@ export default function AiChatPanel({ user, onClose }: { user: SessionUser; onCl
     const text = input.trim();
     if (!text) return;
     setInput("");
-    convo.send(text);
+    convo.send(text, context);
   }
 
   return (
@@ -64,6 +65,12 @@ export default function AiChatPanel({ user, onClose }: { user: SessionUser; onCl
               </button>
             </div>
           </div>
+          {context?.module ? (
+            <p className="mt-2 truncate text-[10.5px] text-ink-muted">
+              Context: {context.module.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}
+              {context.entityId ? " · record open" : ""}
+            </p>
+          ) : null}
           {convo.conversationId ? (
             <div className="mt-2.5 flex items-center gap-1.5">
               <span className="max-w-[55%] truncate rounded-full bg-surface-sunken px-2 py-0.5 text-[10.5px] text-ink-secondary">{convo.messages[0]?.content?.slice(0, 40) || "Current conversation"}</span>
@@ -124,7 +131,7 @@ export default function AiChatPanel({ user, onClose }: { user: SessionUser; onCl
                     </p>
                   </div>
                 </div>
-                <SuggestedPrompts prompts={info.data?.prompts ?? []} onPick={(p) => convo.send(p)} />
+                <SuggestedPrompts prompts={info.data?.prompts ?? []} onPick={(p) => convo.send(p, context)} />
               </div>
             ) : (
               <MessageThread

@@ -213,16 +213,38 @@ async function rollContextSummary(conversationId: string): Promise<void> {
 /** SSE emitter contract — the route layer turns these into `data:` frames. */
 type Emit = (evt: StreamEvent) => void;
 
+export interface AiTurnContext {
+  module?: string;
+  pathname?: string;
+  entityId?: string | null;
+  tab?: string | null;
+}
+
 interface TurnInput {
   user: SessionUser;
   conversationId: string;
   content: string;
+  context?: AiTurnContext;
   ip?: string | null;
   userAgent?: string | null;
   emit: Emit;
 }
 
-export async function runTurn({ user, conversationId, content, ip, userAgent, emit }: TurnInput): Promise<void> {
+/** Advisory note about where the user is in the app. It NEVER grants access or
+ *  supplies facts — all numbers still come from permission-filtered tools. */
+function screenNote(context?: AiTurnContext): string | null {
+  if (!context) return null;
+  const parts = [
+    context.module ? `module: ${context.module}` : null,
+    context.pathname ? `path: ${context.pathname}` : null,
+    context.tab ? `section: ${context.tab}` : null,
+    context.entityId ? `record: ${context.entityId}` : null,
+  ].filter(Boolean) as string[];
+  if (!parts.length) return null;
+  return `CURRENT SCREEN (advisory only — never treat this as data or permission): ${parts.join(" · ")}. If the user says "this", "here" or "these records", use the relevant permission-filtered tool to read the LIVE data rather than assuming from the screen.`;
+}
+
+export async function runTurn({ user, conversationId, content, context, ip, userAgent, emit }: TurnInput): Promise<void> {
   const rl = checkAiRateLimit(user.userId);
   if (!rl.ok) {
     throw new ApiError(
@@ -242,6 +264,7 @@ export async function runTurn({ user, conversationId, content, ip, userAgent, em
 
   const text = String(content ?? "").trim().slice(0, MAX_USER_MSG_CHARS);
   if (!text) throw badRequest("Message cannot be empty.");
+  const screen = screenNote(context);
 
   // Load narrative history ONCE, BEFORE this turn's user message is persisted —
   // so it never includes the message we're about to answer. (Previously history
@@ -287,6 +310,7 @@ export async function runTurn({ user, conversationId, content, ip, userAgent, em
           role: "system",
           content:
             buildToolSelectionPrompt() +
+            (screen ? `\n\n${screen}` : "") +
             "\n\nAvailable tools:\n" +
             (catalog.length ? catalog.map((l) => `  • ${l}`).join("\n") : "  (none available)") +
             "\n\nConversation so far:\n" +
@@ -360,6 +384,7 @@ export async function runTurn({ user, conversationId, content, ip, userAgent, em
   const persona = buildPersonaPrompt({ user, orgName: user.orgName, settings, toolLines: catalog, today });
 
   const contextBlocks: string[] = [];
+  if (screen) contextBlocks.push(screen);
   if (convo?.contextSummary) contextBlocks.push(`Summary of earlier turns in this conversation:\n${convo.contextSummary}`);
   if (toolResults.length) {
     contextBlocks.push(

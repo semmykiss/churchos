@@ -33,8 +33,25 @@ export default function ReportCard({ card }: { card: AiReportCard }) {
   return (
     <div className="mt-2 overflow-hidden rounded-xl border bg-background shadow-sm">
       <div className="border-b bg-surface-sunken px-3.5 py-2.5">
-        <p className="text-sm font-semibold leading-tight">{card.title}</p>
-        {card.subtitle ? <p className="mt-0.5 text-[11px] text-muted-foreground">{card.subtitle}</p> : null}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold leading-tight">{card.title}</p>
+            {card.subtitle ? <p className="mt-0.5 text-[11px] text-muted-foreground">{card.subtitle}</p> : null}
+          </div>
+          {card.fetchedAt ? (
+            <span
+              className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide ${
+                Date.now() - new Date(card.fetchedAt).getTime() < 10 * 60 * 1000
+                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  : "bg-muted text-muted-foreground"
+              }`}
+              title={new Date(card.fetchedAt).toLocaleString()}
+            >
+              {Date.now() - new Date(card.fetchedAt).getTime() < 10 * 60 * 1000 ? "Live" : "Saved"} ·{" "}
+              {new Date(card.fetchedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            </span>
+          ) : null}
+        </div>
       </div>
       <div className="space-y-2.5 px-3.5 py-3">
         {card.stats?.length ? (

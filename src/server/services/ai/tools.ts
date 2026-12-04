@@ -5,7 +5,8 @@ import { money, scopeGivingQuery } from "@/server/services/giving";
 import { getPersonDetail, listPeople } from "@/server/services/people";
 import { listCases, createCase } from "@/server/services/care";
 import { reportActivities, reportPosition, reportFundBalances, reportGivingBreakdown, listBills } from "@/server/services/accounting";
-import { attendanceReport, givingReport } from "@/server/services/reports";
+import { attendanceReport, givingReport, thisWeekReport, groupsReport, newPeopleReport } from "@/server/services/reports";
+import { getAsset, listAssets, listBookings } from "@/server/services/assets";
 import { listEvents } from "@/server/services/events";
 // import { getPortalMe } from "@/server/services/portal"; — commented out with getMyServingSchedule (Volunteers module disabled)
 import { lookup } from "@/server/services/ai/bible";
@@ -48,6 +49,8 @@ export interface AiReportCard {
   table?: { columns: string[]; rows: (string | number)[][] };
   /** Raw rows for CSV export (money as naira decimals, not display strings). */
   csv?: { name: string; columns: string[]; rows: (string | number)[][] };
+  /** When the underlying data was actually read — set by executeTool on every run. */
+  fetchedAt?: string;
 }
 
 export interface AiToolResult {
@@ -115,7 +118,9 @@ interface GivingAgg {
 async function givingAggregate(orgId: string, whereBase: Record<string, unknown>, opts: { recentTake?: number } = {}): Promise<GivingAgg> {
   const where = { ...whereBase, status: "posted" };
   const [donations, reversalTargets] = await Promise.all([
-    db.donation.findMany({ where, orderBy: { receivedOn: "desc" }, take: 400, include: { splits: { include: { fund: true } } } }),
+    // No `take`: all-time and YTD totals must include EVERY posted gift,
+    // otherwise "live" totals silently truncate at the newest 400 records.
+    db.donation.findMany({ where, orderBy: { receivedOn: "desc" }, include: { splits: { include: { fund: true } } } }),
     db.donation.findMany({ where: { orgId, reversalOfId: { not: null } }, select: { reversalOfId: true } }),
   ]);
   const reversed = new Set(reversalTargets.map((r) => r.reversalOfId));
@@ -524,6 +529,285 @@ export const AI_TOOLS: AiToolDef[] = [
       };
     },
   },
+
+  // ── Live workspace tools (Assets & Facilities + cross-module pulse) ───────
+  {
+    name: "getAssetRegister",
+    label: "Asset register",
+    description: "LIVE fixed-asset register: totals by category/condition/status, portfolio value and matching assets. Use for 'what equipment do we own', 'how many vehicles', 'which assets need attention'.",
+    argsSpec: '{ "search"?: "...", "category"?: "equipment|instrument|furniture|vehicle|building|it", "condition"?: "good|fair|damaged|unserviceable", "status"?: "active|in_maintenance|retired|disposed" }',
+    anyOf: ["assets.view"],
+    module: "assets",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["assets.view"])) return deniedResult("getAssetRegister");
+      const str = (k: string) => (typeof args[k] === "string" && (args[k] as string).trim() ? String(args[k]).trim() : undefined);
+      const rep = await listAssets(ctx.user, {
+        q: str("search"),
+        category: str("category"),
+        condition: str("condition"),
+        status: str("status"),
+        pageSize: "20",
+      });
+      const rows = rep.items.slice(0, 20);
+      return {
+        ok: true,
+        rows: rows.length,
+        card: {
+          kind: "table",
+          title: "Asset register",
+          subtitle: `${rep.stats.total} assets · live from the register`,
+          stats: [
+            { label: "Assets", value: String(rep.stats.total) },
+            { label: "Portfolio value", value: fmtN(rep.stats.totalValueCents) },
+            { label: "Need attention", value: String(rep.stats.needsAttention) },
+          ],
+          table: {
+            columns: ["Asset", "Category", "Condition", "Status", "Location", "Value"],
+            rows: rows.map((a) => [
+              a.name,
+              a.category,
+              a.condition,
+              a.status.replace(/_/g, " "),
+              a.location ?? "—",
+              fmtN(a.currentValueCents ?? a.purchaseCostCents ?? 0),
+            ]),
+          },
+          csv: {
+            name: "asset-register",
+            columns: ["Asset", "Tag", "Category", "Condition", "Status", "Location", "Custodian", "Value (NGN)"],
+            rows: rows.map((a) => [a.name, a.tag ?? "", a.category, a.condition, a.status, a.location ?? "", a.custodianName ?? "", ((a.currentValueCents ?? a.purchaseCostCents ?? 0) / 100).toFixed(2)]),
+          },
+        },
+        forModel: `Live asset register: ${rep.stats.total} assets, portfolio value ${fmtN(rep.stats.totalValueCents)}, ${rep.stats.needsAttention} needing attention. By category: ${Object.entries(rep.stats.byCategory).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}. Matching assets: ${rows.map((a) => `${a.name} (${a.category}, ${a.condition}, ${a.status.replace(/_/g, " ")}, ${a.location ?? "no location"})`).join("; ") || "none match the filters"}. Use these exact figures — they were read from the register for this answer.`,
+      };
+    },
+  },
+  {
+    name: "getAssetBookings",
+    label: "Asset bookings",
+    description: "LIVE room/vehicle/equipment bookings: pending approvals and upcoming reservations for the next N days (default 14).",
+    argsSpec: '{ "days"?: 14, "status"?: "pending|approved|declined|cancelled" }',
+    anyOf: ["assets.view"],
+    module: "assets",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["assets.view"])) return deniedResult("getAssetBookings");
+      const days = Math.min(90, Math.max(1, Math.round(Number(args.days) || 14)));
+      const status = typeof args.status === "string" && ["pending", "approved", "declined", "cancelled"].includes(args.status) ? args.status : null;
+      const horizon = addDays(new Date(), days);
+      const rep = await listBookings(ctx.user, { upcoming: "1", ...(status ? { status } : {}) });
+      const items = rep.items
+        .filter((b) => new Date(b.startAt) <= horizon)
+        .filter((b) => (status ? b.status === status : b.status === "pending" || b.status === "approved"))
+        .slice(0, 20);
+      const pending = items.filter((b) => b.status === "pending").length;
+      return {
+        ok: true,
+        rows: items.length,
+        card: {
+          kind: "table",
+          title: "Asset bookings",
+          subtitle: `Next ${days} days · pending and approved`,
+          stats: [
+            { label: "Bookings", value: String(items.length) },
+            { label: "Awaiting approval", value: String(pending) },
+          ],
+          table: {
+            columns: ["Asset", "Title", "Requested by", "When", "Status"],
+            rows: items.map((b) => [b.assetName, b.title, b.requesterName ?? "—", `${dayStr(b.startAt)} ${new Date(b.startAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`, b.status]),
+          },
+        },
+        forModel: `Live asset bookings for the next ${days} days: ${items.map((b) => `${b.title} — ${b.assetName}, requested by ${b.requesterName ?? "unknown"}, ${dayStr(b.startAt)}, status ${b.status}`).join("; ") || "no bookings in this window"}. ${pending} awaiting approval. Ground your answer in these live entries.`,
+      };
+    },
+  },
+  {
+    name: "getAssetDetail",
+    label: "Asset detail",
+    description: "LIVE detail for one asset: condition, location, custodian, value, GL posting state, maintenance history and bookings. Pass assetId (preferred) or a search name/tag.",
+    argsSpec: '{ "assetId"?: "<id>", "search"?: "projector" } — one is required',
+    anyOf: ["assets.view"],
+    module: "assets",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["assets.view"])) return deniedResult("getAssetDetail");
+      let id = typeof args.assetId === "string" ? args.assetId.trim() : "";
+      if (!id) {
+        const term = typeof args.search === "string" ? args.search.trim() : "";
+        if (!term) throw badRequest("assetId or search is required.");
+        const found = await listAssets(ctx.user, { q: term, pageSize: "5" });
+        id = found.items[0]?.id ?? "";
+        if (!id) return { ok: true, rows: 0, forModel: `No asset matching "${term}" was found in the live register.` };
+      }
+      const d = await getAsset(ctx.user, id);
+      const a = d.asset;
+      const rows: (string | number)[][] = [
+        ["Category", a.category], ["Condition", a.condition], ["Status", a.status.replace(/_/g, " ")],
+        ["Location", a.location ?? "—"], ["Custodian", a.custodianName ?? "—"],
+        ["Value", fmtN(a.currentValueCents ?? a.purchaseCostCents ?? 0)],
+        ["In GL", a.acquisitionPosted ? "Yes" : "No"],
+        ["Maintenance entries", String(d.maintenance.length)], ["Bookings", String(d.bookings.length)],
+      ];
+      return {
+        ok: true,
+        rows: 1,
+        card: {
+          kind: "table",
+          title: a.name,
+          subtitle: `${a.tag ? `Tag ${a.tag} · ` : ""}live asset record`,
+          table: { columns: ["Field", "Value"], rows },
+        },
+        forModel: `Live asset record for ${a.name}: ${rows.map(([k, v]) => `${k} ${v}`).join("; ")}. Recent maintenance: ${d.maintenance.slice(0, 5).map((m) => `${dayStr(m.servicedOn)} ${m.description} (${m.vendorName ?? "no vendor"})`).join("; ") || "none"}. Recent bookings: ${d.bookings.slice(0, 5).map((b) => `${b.title} ${dayStr(b.startAt)} ${b.status}`).join("; ") || "none"}.`,
+      };
+    },
+  },
+  {
+    name: "getLivePulse",
+    label: "Live church pulse",
+    description: "A right-now snapshot across the app: latest Sunday attendance, first-time guests and follow-ups due, giving MTD vs budget, group health, asset condition and pending bookings, and upcoming events. Only sections your role can see are included.",
+    argsSpec: "{} — no arguments",
+    anyOf: ["reports.view", "assets.view", "events.view"],
+    module: ["reports", "assets", "events"],
+    run: async (_args, ctx) => {
+      if (!assertPerm(ctx, ["reports.view", "assets.view", "events.view"])) return deniedResult("getLivePulse");
+      const sections: string[] = [];
+      const stats: { label: string; value: string }[] = [];
+      const tableRows: (string | number)[][] = [];
+      const jobs: Promise<void>[] = [];
+
+      if (can(ctx.user, "reports.view")) {
+        jobs.push((async () => {
+          const w = await thisWeekReport(ctx.user);
+          stats.push(
+            { label: "Latest Sunday", value: String(w.attendanceThisWeek) },
+            { label: "First-time guests", value: String(w.firstTimeGuests.length) },
+            { label: "Follow-ups due", value: String(w.followUpsPending) },
+            { label: "Giving MTD", value: fmtN(w.givingMtdCents) },
+          );
+          tableRows.push(
+            ["Attendance", `latest week ${w.attendanceThisWeek} (previous ${w.attendanceLastWeek})`],
+            ["Guests", `${w.firstTimeGuests.length} first-time · ${w.followUpsPending} follow-ups due`],
+            ["Giving", `${fmtN(w.givingMtdCents)} month-to-date${w.givingBudgetCents ? ` of ${fmtN(w.givingBudgetCents)} budget` : ""}`],
+          );
+          sections.push("attendance, guests, giving");
+          const g = await groupsReport(ctx.user);
+          stats.push({ label: "Active groups", value: String(g.groups.length) });
+          tableRows.push(["Groups", `${g.groups.length} active · ${g.leaderless.length} without a leader · ${g.joinRequestsPending} join requests`]);
+          sections.push("groups");
+        })());
+      }
+      if (can(ctx.user, "assets.view")) {
+        jobs.push((async () => {
+          const [assets, bookings] = await Promise.all([
+            listAssets(ctx.user, { pageSize: "1" }),
+            listBookings(ctx.user, { upcoming: "1" }),
+          ]);
+          const pending = bookings.items.filter((b) => b.status === "pending").length;
+          stats.push(
+            { label: "Assets", value: String(assets.stats.total) },
+            { label: "Need attention", value: String(assets.stats.needsAttention) },
+            { label: "Pending bookings", value: String(pending) },
+          );
+          tableRows.push([
+            "Assets & facilities",
+            `${assets.stats.total} assets · ${assets.stats.needsAttention} need attention · ${pending} bookings awaiting approval`,
+          ]);
+          sections.push("assets and bookings");
+        })());
+      }
+      if (can(ctx.user, "events.view")) {
+        jobs.push((async () => {
+          const evs = await listEvents(ctx.user, { from: ymd(new Date()), to: ymd(addDays(new Date(), 14)) });
+          const items = (evs.items ?? []).slice(0, 5);
+          stats.push({ label: "Events · 14d", value: String(items.length) });
+          tableRows.push(["Events", items.length ? items.map((e) => `${e.name} ${dayStr(e.startsAt)}`).join(", ") : "nothing scheduled in the next 14 days"]);
+          sections.push("events");
+        })());
+      }
+      await Promise.all(jobs);
+
+      if (!tableRows.length) {
+        return { ok: false, rows: 0, forModel: "No live workspace sections are available to this user." };
+      }
+      const asOf = new Date().toISOString();
+      return {
+        ok: true,
+        rows: tableRows.length,
+        card: {
+          kind: "table",
+          title: "Live church pulse",
+          subtitle: `Read just now · ${asOf.slice(11, 16)} UTC`,
+          stats,
+          table: { columns: ["Area", "Right now"], rows: tableRows },
+        },
+        forModel: `LIVE workspace snapshot read at ${asOf}. Included sections: ${sections.join(", ")}. ${tableRows.map(([k, v]) => `${k}: ${v}`).join(". ")}. These are current operational figures — ground your answer in them and say "as of just now" if you mention freshness. Sections outside the user's access are not included.`,
+      };
+    },
+  },
+  {
+    name: "getGroupsHealth",
+    label: "Group health",
+    description: "LIVE group health: active groups, leaders, capacity/fill rate, average attendance, absentees, leaderless groups and pending join requests.",
+    argsSpec: "{} — no arguments",
+    anyOf: ["reports.view"],
+    module: "reports",
+    run: async (_args, ctx) => {
+      if (!assertPerm(ctx, ["reports.view"])) return deniedResult("getGroupsHealth");
+      const d = await groupsReport(ctx.user);
+      const rows = d.groups.slice(0, 20);
+      return {
+        ok: true,
+        rows: rows.length,
+        card: {
+          kind: "table",
+          title: "Group health",
+          subtitle: `${d.groups.length} active groups · live`,
+          stats: [
+            { label: "Active groups", value: String(d.groups.length) },
+            { label: "Leaderless", value: String(d.leaderless.length) },
+            { label: "Join requests", value: String(d.joinRequestsPending) },
+          ],
+          table: {
+            columns: ["Group", "Leader", "Members", "Fill", "Avg attendance", "Absentees"],
+            rows: rows.map((g) => [g.name, g.leader ?? "No leader", `${g.memberCount}${g.capacity ? ` / ${g.capacity}` : ""}`, g.fillRate == null ? "—" : `${g.fillRate}%`, g.avgAttendance, g.absenteeCount]),
+          },
+        },
+        forModel: `Live group health: ${d.groups.length} active groups; ${d.leaderless.length} without a leader (${d.leaderless.join(", ") || "none"}); ${d.joinRequestsPending} pending join requests. Groups: ${rows.map((g) => `${g.name} — leader ${g.leader ?? "none"}, ${g.memberCount} members, attendance ${g.avgAttendance}, absentees ${g.absenteeCount}`).join("; ") || "none"}.`,
+      };
+    },
+  },
+  {
+    name: "getNewPeople",
+    label: "New people",
+    description: "LIVE first-time guests and lifecycle moves for the last N days (default 30): who arrived, who is in a group, follow-up state and integrations.",
+    argsSpec: '{ "days"?: 30 }',
+    anyOf: ["reports.view"],
+    module: "reports",
+    run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["reports.view"])) return deniedResult("getNewPeople");
+      const days = Math.min(365, Math.max(1, Math.round(Number(args.days) || 30)));
+      const d = await newPeopleReport(ctx.user, days);
+      const inGroup = d.firstTime.filter((f) => f.inGroup).length;
+      const pending = d.firstTime.filter((f) => f.followUpStatus !== "completed").length;
+      return {
+        ok: true,
+        rows: d.firstTime.length + d.movedStages.length,
+        card: {
+          kind: "table",
+          title: "New people",
+          subtitle: `Last ${days} days · live`,
+          stats: [
+            { label: "First-time guests", value: String(d.firstTime.length) },
+            { label: "In a group", value: `${d.firstTime.length ? Math.round((inGroup / d.firstTime.length) * 100) : 0}%` },
+            { label: "Follow-ups pending", value: String(pending) },
+          ],
+          table: {
+            columns: ["Name", "First visit", "Group", "Follow-up"],
+            rows: d.firstTime.slice(0, 20).map((f) => [f.name, dayStr(f.firstVisitAt), f.inGroup ? "In group" : "No group", f.followUpStatus.replace(/_/g, " ")]),
+          },
+        },
+        forModel: `Live new-people data for the last ${days} days: ${d.firstTime.length} first-time guests, ${inGroup} in a group, ${pending} follow-ups pending, ${d.guestsToIntegrating} moved to attender/member. Guests: ${d.firstTime.slice(0, 20).map((f) => `${f.name} (${dayStr(f.firstVisitAt)}, ${f.inGroup ? "in a group" : "no group"}, follow-up ${f.followUpStatus})`).join("; ") || "none"}. Stage moves: ${d.movedStages.slice(0, 10).map((m) => `${m.name}: ${m.from ?? "—"} → ${m.to}`).join("; ") || "none"}.`,
+      };
+    },
+  },
   {
     name: "getHouseholdFamily",
     label: "Family / household",
@@ -566,7 +850,10 @@ export const AI_TOOLS: AiToolDef[] = [
       if (typeof args.urgency === "string" && args.urgency.trim()) q.urgency = args.urgency.trim();
       if (typeof args.status === "string" && args.status.trim()) q.status = args.status.trim();
       const rep = await listCases(ctx.user, q);
-      const items = rep.items.slice(0, 20);
+      // listCases has no personId parameter — apply the tool's filter here so
+      // the model never receives cases for someone it did not ask about.
+      const wanted = q.personId;
+      const items = (wanted ? rep.items.filter((c) => c.person?.id === wanted) : rep.items).slice(0, 20);
       return {
         ok: true,
         rows: items.length,
@@ -721,7 +1008,7 @@ export const AI_TOOLS: AiToolDef[] = [
     anyOf: ["care.risk.view.all", "care.risk.view"],
     module: "care",
     run: async (args, ctx) => {
-      if (!assertPerm(ctx, ["care.risk.view"])) return deniedResult("explainRiskFlag");
+      if (!assertPerm(ctx, ["care.risk.view.all", "care.risk.view"])) return deniedResult("explainRiskFlag");
       const flagId = String(args.flagId ?? "");
       if (!flagId) throw badRequest("flagId is required.");
       const data = await risk.loadFlagForExplanation(ctx.user, flagId);
@@ -770,7 +1057,7 @@ export const AI_TOOLS: AiToolDef[] = [
         card: {
           kind: "board_report",
           title: result.templateName,
-          subtitle: `${periodStart} → ${periodEnd} · AI-assisted — human-reviewed · aggregate-only`,
+          subtitle: `${periodStart} → ${periodEnd} · AI-assisted draft — review before circulation · aggregate-only`,
           stats: [{ label: "Sections", value: String(result.sections.length) }, { label: "Status", value: "Ready" }],
           table: { columns: ["Included section", ""], rows: result.sections.map((s) => [s, ""]) },
         },
@@ -965,6 +1252,9 @@ export async function executeTool(name: string, rawArgs: unknown, ctx: AiToolCon
       rowsReturned: result.rows ?? 0,
     },
   }).catch(() => {});
+  // Stamp every freshly executed result so the chat UI can tell a live lookup
+  // from a card replayed from an older conversation.
+  if (result.card) result.card.fetchedAt = new Date().toISOString();
   return { ...result, toolName: name };
 }
 
@@ -976,7 +1266,17 @@ export function suggestedPromptsFor(user: SessionUser): string[] {
     prompts.push("Generate this month's fund balance report");
     prompts.push("Any bills due this week?");
   }
-  if (can(user, "reports.view")) prompts.push("Summarize attendance trends this quarter");
+  if (can(user, "reports.view") || can(user, "assets.view") || can(user, "events.view")) {
+    prompts.push("Give me a live snapshot of the church right now");
+  }
+  if (can(user, "assets.view")) {
+    prompts.push("Which assets need attention?");
+    prompts.push("Are any room or vehicle bookings waiting for approval?");
+  }
+  if (can(user, "reports.view")) {
+    prompts.push("Summarize attendance trends this quarter");
+    prompts.push("How are our groups doing, and who needs follow-up?");
+  }
   if (can(user, "giving.view.all")) prompts.push("Show the giving trend for the last 6 months");
   if (can(user, "events.view")) prompts.push("What's coming up on the church calendar?");
   prompts.push("What does the Bible say about anxiety?");

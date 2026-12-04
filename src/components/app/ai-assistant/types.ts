@@ -39,6 +39,17 @@ export interface AiReportCard {
   stats?: { label: string; value: string }[];
   table?: AiCardTable;
   csv?: { name: string; columns: string[]; rows: (string | number)[][] };
+  /** Set by the server when the data was read; absent on older stored cards. */
+  fetchedAt?: string;
+}
+
+/** Where the user was in the app when they asked — advisory context only,
+ *  never a source of permission. The server re-validates every tool call. */
+export interface AiScreenContext {
+  module?: string;
+  pathname?: string;
+  entityId?: string | null;
+  tab?: string | null;
 }
 
 export interface AiMsg {

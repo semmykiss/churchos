@@ -211,7 +211,7 @@ function Inner() {
       <AppShell user={user} active={active} onNavigate={setActive} onLogout={logout}>
         <Current key={active} user={user} />
       </AppShell>
-      <AiLauncherButton user={user} />
+      <AiLauncherButton user={user} module={active} />
     </>
   );
 }

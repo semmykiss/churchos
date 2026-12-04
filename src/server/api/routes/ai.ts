@@ -24,6 +24,14 @@ import {
  * The church-level aiAssistantEnabled toggle is enforced in the services.
  */
 
+/** Screen context is advisory only — bounded strings, never a permission source. */
+function readScreenContext(raw: unknown) {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const s = (key: string) => (typeof r[key] === "string" ? String(r[key]).slice(0, 80) : undefined);
+  return { module: s("module"), pathname: s("pathname"), entityId: s("entityId"), tab: s("tab") };
+}
+
 export function registerAiRoutes() {
   route({
     method: "GET",
@@ -76,6 +84,7 @@ export function registerAiRoutes() {
               user: user!,
               conversationId: params.id,
               content,
+              context: readScreenContext(body?.context),
               ip,
               userAgent,
               emit,
