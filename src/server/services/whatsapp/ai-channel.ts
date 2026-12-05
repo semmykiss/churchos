@@ -1,5 +1,5 @@
 import { db } from "@/server/db";
-import { expandPermissions } from "@/server/auth";
+import { effectivePermissionsForRoles } from "@/server/permissions";
 import { DEFAULT_MEMBER_PERMISSIONS } from "@/server/services/whatsapp/member-scope";
 import type { SessionUser } from "@/server/permissions";
 import { moduleAccessForRoles } from "@/server/permissions";
@@ -47,7 +47,7 @@ export async function principalForContact(contact: {
     id: string;
     userId: string;
     user: { email: string; name: string | null; status: string };
-    roleAssignments: { role: { key: string; name: string; permissions: { permission: string }[] } }[];
+    roleAssignments: { role: { key: string; name: string; accessMatrix: string | null; permissions: { permission: string }[] } }[];
   };
   if (contact.personId) {
     membership = (await db.membership.findFirst({
@@ -58,7 +58,7 @@ export async function principalForContact(contact: {
   }
 
   const permissions = membership
-    ? expandPermissions(membership.roleAssignments.map((ra) => ra.role.permissions.map((p) => p.permission)))
+    ? effectivePermissionsForRoles(membership.roleAssignments.map((ra) => ra.role))
     : [...DEFAULT_MEMBER_PERMISSIONS];
 
   // Mirror the real session shape so permission checks that read module levels
@@ -66,7 +66,7 @@ export async function principalForContact(contact: {
   const memberPermissions = [...DEFAULT_MEMBER_PERMISSIONS].map((permission) => ({ permission }));
   const moduleAccess = moduleAccessForRoles(
     membership
-      ? membership.roleAssignments.map((ra) => ({ key: ra.role.key, permissions: ra.role.permissions }))
+      ? membership.roleAssignments.map((ra) => ({ key: ra.role.key, accessMatrix: ra.role.accessMatrix, permissions: ra.role.permissions }))
       : [{ key: "member", permissions: memberPermissions }],
   );
 

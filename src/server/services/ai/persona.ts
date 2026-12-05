@@ -1,6 +1,6 @@
 import { db } from "@/server/db";
 import { j } from "@/server/audit";
-import { can, canAny, type SessionUser } from "@/server/permissions";
+import { can, canAny, moduleLevel, type SessionUser } from "@/server/permissions";
 
 /**
  * Shepherd AI — persona prompt builder (backend only).
@@ -103,7 +103,7 @@ export function buildPersonaPrompt(ctx: PersonaContext): string {
   else if (can(user, "giving.view.own")) scopeLines.push("You may discuss THIS USER'S OWN giving records only — never another person's.");
   if (canAny(user, ["accounting.view"])) scopeLines.push("You may discuss funds, budgets, and financial reports.");
   if (can(user, "care.view")) scopeLines.push("You may summarize care cases the user's role can see (confidentiality tiers already enforced).");
-  if (can(user, "reports.view")) scopeLines.push("You may discuss attendance and engagement trends.");
+  if (moduleLevel(user, "reports") >= 1) scopeLines.push("You may discuss attendance and engagement trends.");
 
   return `You are ${settings.assistantName}, an AI assistant embedded in ${orgName}'s management system.
 ${BASE_PERSONA}

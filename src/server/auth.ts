@@ -2,7 +2,7 @@ import { scryptSync, randomBytes, timingSafeEqual, createHash } from "crypto";
 import { db } from "@/server/db";
 import type { SessionUser } from "@/server/permissions";
 import {
-  ROLE_TEMPLATES, PERMISSIONS, moduleAccessForRoles, permissionsForMatrix,
+  ROLE_TEMPLATES, PERMISSIONS, effectivePermissionsForRoles, moduleAccessForRoles,
 } from "@/server/permissions";
 import { licenseGateForOrg } from "@/server/services/partner";
 import { ensureFirstRunBootstrap } from "@/server/bootstrap";
@@ -107,12 +107,12 @@ export async function issueSessionForUser(
     return { ok: false, error: gate.message };
   }
 
-  const perms = expandPermissions(membership.roleAssignments.map((ra) => ra.role.permissions.map((p) => p.permission)));
+  // Effective permissions: the module matrix is authoritative for ladder keys;
+  // RolePermission rows contribute only advanced grants. This makes OFF/READ
+  // reductions real for API gates and Shepherd, not just for the nav.
+  const perms = effectivePermissionsForRoles(membership.roleAssignments.map((ra) => ra.role));
   applyGivingVisibilitySetting(perms, membership.org.settings);
-  // module access matrix — expanded into flat keys so router gates + service
-  // re-checks enforce the ladder without any route-by-route changes.
   const moduleAccess = moduleAccessForRoles(membership.roleAssignments.map((ra) => ra.role));
-  for (const p of permissionsForMatrix(moduleAccess)) if (!perms.includes(p)) perms.push(p);
   const session = await db.session.create({
     data: {
       id: randomBytes(24).toString("hex"),
@@ -247,12 +247,9 @@ export async function getSessionUser(sessionId: string | undefined | null): Prom
   }
 
   const membership = session.membership;
-  const perms = expandPermissions(membership.roleAssignments.map((ra) => ra.role.permissions.map((p) => p.permission)));
+  const perms = effectivePermissionsForRoles(membership.roleAssignments.map((ra) => ra.role));
   applyGivingVisibilitySetting(perms, membership.org.settings);
-  // module access matrix — expanded into flat keys so router gates + service
-  // re-checks enforce the ladder without any route-by-route changes.
   const moduleAccess = moduleAccessForRoles(membership.roleAssignments.map((ra) => ra.role));
-  for (const p of permissionsForMatrix(moduleAccess)) if (!perms.includes(p)) perms.push(p);
   const campus = membership.defaultCampusId
     ? await db.campus.findUnique({ where: { id: membership.defaultCampusId } })
     : await db.campus.findFirst({ where: { orgId: membership.orgId, isPrimary: true } });

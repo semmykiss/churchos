@@ -1,6 +1,6 @@
 import { db } from "@/server/db";
 import { badRequest, notFound } from "@/server/http";
-import { parseAccessMatrix, permissionsForMatrix, type SessionUser } from "@/server/permissions";
+import { effectivePermissionsForRoles, type SessionUser } from "@/server/permissions";
 import { pushToUsers } from "@/server/services/push";
 
 /**
@@ -88,6 +88,7 @@ export async function userIdsWithPermission(orgId: string, permission: string): 
         select: {
           role: {
             select: {
+              key: true,
               accessMatrix: true,
               permissions: { select: { permission: true } },
             },
@@ -98,12 +99,7 @@ export async function userIdsWithPermission(orgId: string, permission: string): 
   });
   const out: string[] = [];
   for (const m of memberships) {
-    const perms = m.roleAssignments.flatMap((ra) => {
-      const keys = ra.role.permissions.map((p) => p.permission);
-      const matrix = parseAccessMatrix(ra.role.accessMatrix);
-      if (matrix) keys.push(...permissionsForMatrix(matrix));
-      return keys;
-    });
+    const perms = effectivePermissionsForRoles(m.roleAssignments.map((ra) => ra.role));
     const granted = perms.some(
       (p) => p === "*" || p === permission || (p.endsWith(".*") && permission.startsWith(p.slice(0, -1))),
     );

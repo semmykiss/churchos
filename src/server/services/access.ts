@@ -2,9 +2,10 @@ import { db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { badRequest, conflict, forbidden, notFound } from "@/server/http";
 import {
-  PERMISSIONS, MODULE_CATALOGUE, can, type SessionUser,
+  PERMISSIONS, EXTRA_PERMISSIONS, LADDER_PERMISSIONS, MODULE_KEYS, MODULE_CATALOGUE, can, type SessionUser,
   validateAccessMatrix, serializeAccessMatrix, parseAccessMatrix,
-  permissionsForMatrix, deriveMatrixFromPermissions, type AccessMatrix,
+  permissionsForMatrix, deriveMatrixFromPermissions, effectivePermissionsForRoles,
+  roleExtraPermissions, type AccessMatrix,
 } from "@/server/permissions";
 import { hashPassword } from "@/server/auth";
 import { permissionCatalogue } from "@/server/services/admin";
@@ -38,7 +39,11 @@ function slugify(name: string): string {
   return base || "role";
 }
 
-/** Validate a permission bundle: every key must exist; "*" is reserved for Owner. */
+/**
+ * Validate an ADVANCED-GRANT bundle. Ladder-owned keys are rejected: those are
+ * derived from the role's module access levels, and accepting them here would
+ * let a stale toggle bypass the matrix again.
+ */
 function validatePermissions(permissions: unknown): string[] {
   if (!Array.isArray(permissions)) throw badRequest("permissions must be an array.");
   const valid = new Set<string>(PERMISSIONS);
@@ -47,9 +52,52 @@ function validatePermissions(permissions: unknown): string[] {
     const key = String(p);
     if (key === "*") throw badRequest('The "*" wildcard is reserved for the Owner role. Grant explicit permissions instead.');
     if (!valid.has(key)) throw badRequest(`Unknown permission "${key}".`);
+    if (LADDER_PERMISSIONS.has(key)) {
+      throw badRequest(
+        `"${key}" is controlled by its module access level. Change the module's level in Access levels instead of toggling the permission directly.`,
+      );
+    }
     if (!out.includes(key)) out.push(key);
   }
   return out.sort();
+}
+
+function roleMatrix(role: { key: string; accessMatrix?: string | null; permissions: { permission: string }[] }): AccessMatrix {
+  return parseAccessMatrix(role.accessMatrix)
+    ?? deriveMatrixFromPermissions(role.permissions.map((p) => p.permission));
+}
+
+/**
+ * Self-lockout protection — evaluate the actor's effective permissions AFTER a
+ * proposed role change (matrix and/or extras) and refuse to strip their own
+ * ability to keep managing Administration. Roles stack, so another assigned
+ * role can still keep the actor safe.
+ */
+async function assertActorRetainsAdmin(
+  user: SessionUser,
+  roleId: string,
+  replacement?: { matrix: AccessMatrix; extras: string[] } | null,
+) {
+  const mine = await db.roleAssignment.findMany({
+    where: { membershipId: user.membershipId },
+    include: { role: { include: { permissions: true } } },
+  });
+  const roles = mine
+    .filter((ra) => ra.roleId !== roleId || replacement !== undefined)
+    .map((ra) => {
+      if (ra.roleId !== roleId || replacement === undefined) return ra.role;
+      if (replacement === null) return null; // revoked
+      return {
+        ...ra.role,
+        accessMatrix: serializeAccessMatrix(replacement.matrix),
+        permissions: replacement.extras.map((permission) => ({ permission })),
+      };
+    })
+    .filter((r): r is NonNullable<typeof r> => !!r);
+  const perms = new Set(effectivePermissionsForRoles(roles));
+  if (!perms.has("admin.view") || !perms.has("admin.manage")) {
+    throw forbidden("This change would remove your own ability to manage Administration. Ask another admin to make it.");
+  }
 }
 
 async function getOrgRole(orgId: string, roleId: string) {
@@ -95,18 +143,25 @@ export async function accessOverview(user: SessionUser) {
       name: r.name,
       description: r.description,
       isSystem: r.isSystem,
-      permissions: r.permissions.map((p) => p.permission),
-      accessMatrix: (parseAccessMatrix(r.accessMatrix) ?? {}) as Record<string, number>,
+      // Advanced grants only — ladder permissions live in accessMatrix.
+      permissions: r.key === "owner" ? ["*"] : roleExtraPermissions(r),
+      // Legacy roles (no stored matrix) display the matrix derived from their
+      // flat bundle, so the editor opens on honest levels rather than OFF.
+      accessMatrix: (parseAccessMatrix(r.accessMatrix)
+        ?? (r.key === "owner" ? {} : deriveMatrixFromPermissions(r.permissions.map((p) => p.permission)))) as Record<string, number>,
       memberCount: r._count.assignments,
       heldByYou: myRoleIds.has(r.id),
     })),
     permissions: permissionCatalogue(),
     // module access ladder catalogue for the matrix editor
     modules: MODULE_CATALOGUE,
-    // "who can see giving?" — computed live from the DB, not hardcoded
+    // "who can see giving?" — computed live from effective grants, not the
+    // stale flat rows a legacy seed may have left behind.
     whoSeesGiving: roles
-      .filter((r) => r.permissions.some((p) => p.permission === "giving.view.all" || p.permission === "giving.view.own" || p.permission === "*")
-        || (parseAccessMatrix(r.accessMatrix)?.giving ?? 0) >= 1)
+      .filter((r) => {
+        const perms = new Set(effectivePermissionsForRoles([r]));
+        return perms.has("giving.view.all") || perms.has("giving.view.own") || perms.has("giving.view.pastor");
+      })
       .map((r) => r.key),
     canManage: can(user, "admin.manage"),
     counts,
@@ -123,6 +178,9 @@ export async function createRole(user: SessionUser, input: any, meta: Meta) {
   const description = String(input?.description ?? "").trim() || null;
   const permissions = validatePermissions(input?.permissions ?? []);
   const matrix = validateAccessMatrix(input?.accessMatrix);
+  if (Object.keys(matrix).length === 0 && permissions.length === 0) {
+    throw badRequest("Give the role at least one module access level or advanced grant.");
+  }
 
   let key = slugify(name);
   for (let i = 2; ; i++) {
@@ -170,26 +228,25 @@ export async function setRolePermissions(user: SessionUser, roleId: string, inpu
   const role = await getOrgRole(user.orgId, roleId);
   if (isOwnerRole(role)) throw forbidden("The Owner role always has full access and cannot be edited.");
   const next = validatePermissions(input?.permissions ?? []);
+  // A legacy role may not have a stored matrix yet. Persist the derived matrix
+  // now so the ladder keys it used to hold are not silently lost when the flat
+  // bundle is replaced by the advanced-grant list.
+  const matrix = roleMatrix(role);
 
-  // self-lockout protection: the actor cannot strip their own admin access
-  const holdsRole = await db.roleAssignment.findFirst({
-    where: { roleId: role.id, membershipId: user.membershipId },
-  });
-  if (holdsRole && !can({ permissions: next }, "admin.view")) {
-    throw forbidden("This change would remove your own access to Administration (admin.view). Ask another admin to make it.");
-  }
+  await assertActorRetainsAdmin(user, role.id, { matrix, extras: next });
 
   const before = role.permissions.map((p) => p.permission).sort();
   await db.$transaction([
+    db.role.update({ where: { id: role.id }, data: { accessMatrix: serializeAccessMatrix(matrix) } }),
     db.rolePermission.deleteMany({ where: { roleId: role.id } }),
     ...next.map((p) => db.rolePermission.create({ data: { roleId: role.id, permission: p } })),
   ]);
   await audit({
     orgId: user.orgId, actor: user, action: "role.permissions", entityType: "role", entityId: role.id,
-    before: { permissions: before }, after: { permissions: next },
+    before: { permissions: before }, after: { permissions: next, accessMatrix: matrix },
     ip: meta.ip, userAgent: meta.userAgent,
   });
-  return { id: role.id, permissions: next };
+  return { id: role.id, permissions: next, accessMatrix: matrix };
 }
 
 /**
@@ -209,13 +266,9 @@ export async function setRoleAccessMatrix(user: SessionUser, roleId: string, inp
     throw badRequest(err instanceof Error ? err.message : "Invalid access matrix.");
   }
 
-  // self-lockout protection: the actor cannot strip their own admin access
-  const holdsRole = await db.roleAssignment.findFirst({
-    where: { roleId: role.id, membershipId: user.membershipId },
-  });
-  if (holdsRole && !permissionsForMatrix(matrix).includes("admin.view")) {
-    throw forbidden("This change would remove your own access to Administration. Ask another admin to make it.");
-  }
+  // Saving a matrix is authoritative; evaluate the actor's resulting access
+  // (matrix + surviving advanced grants) before writing.
+  await assertActorRetainsAdmin(user, role.id, { matrix, extras: roleExtraPermissions(role) });
 
   const before = parseAccessMatrix(role.accessMatrix) ?? {};
   await db.role.update({ where: { id: role.id }, data: { accessMatrix: serializeAccessMatrix(matrix) } });
@@ -232,15 +285,14 @@ export async function duplicateRole(user: SessionUser, roleId: string, input: an
   const role = await getOrgRole(user.orgId, roleId);
   const name = String(input?.name ?? "").trim() || `${role.name} (copy)`;
   if (name.length < 2 || name.length > 60) throw badRequest("Role name must be 2–60 characters.");
-  // duplicating the Owner expands the wildcard into an explicit full bundle
-  const isWildcard = role.permissions.some((p) => p.permission === "*");
-  const permissions = validatePermissions(
-    isWildcard ? [...PERMISSIONS] : role.permissions.map((p) => p.permission)
-  );
+  // Duplicating the Owner expands the wildcard into every ADVANCED grant plus
+  // the full matrix — ladder keys are never copied as raw permission rows.
+  const isWildcard = isOwnerRole(role);
+  const permissions = validatePermissions(isWildcard ? [...EXTRA_PERMISSIONS] : roleExtraPermissions(role));
   // copy the module matrix too — an Owner copy gets the full matrix, not "*"
   const matrix: AccessMatrix = isWildcard
-    ? Object.fromEntries([...MODULE_CATALOGUE].map((mod) => [mod.key, 4]))
-    : (parseAccessMatrix(role.accessMatrix) ?? deriveMatrixFromPermissions(role.permissions.map((p) => p.permission)));
+    ? Object.fromEntries([...MODULE_KEYS].map((key) => [key, 4]))
+    : roleMatrix(role);
 
   let key = slugify(name);
   for (let i = 2; ; i++) {
@@ -431,12 +483,7 @@ export async function revokeRole(user: SessionUser, membershipId: string, roleId
 
   // self-lockout protection: would the actor lose their own admin access?
   if (membershipId === user.membershipId) {
-    const remaining = membership.roleAssignments
-      .filter((ra) => ra.roleId !== roleId)
-      .flatMap((ra) => ra.role.permissions.map((p) => p.permission));
-    if (!can({ permissions: remaining }, "admin.view")) {
-      throw forbidden("Revoking this role would remove your own access to Administration.");
-    }
+    await assertActorRetainsAdmin(user, roleId, null);
   }
 
   await db.roleAssignment.delete({ where: { id: assignment.id } });

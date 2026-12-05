@@ -8,11 +8,13 @@
  * Every module — including Shepherd AI — has a single granular access level
  * per role: OFF(0) → READ_ONLY(1) → EDIT(2) → CREATE(3) → DELETE(4). Levels
  * stack: each includes every capability below it. The matrix is stored on
- * Role.accessMatrix (JSON) and EXPANDED into the flat permission keys below
- * at session-build time, so every router gate and in-service re-check keeps
- * enforcing without change. RolePermission rows continue to hold advanced
- * extras that don't fit the ladder (scoped/own-household grants, channel
- * sends, care-radar scoping, kiosk tokens…).
+ * Role.accessMatrix (JSON) and is AUTHORITATIVE for ladder permissions at
+ * session-build time: flat RolePermission rows for ladder keys are ignored, so
+ * lowering a level actually revokes access. RolePermission rows hold only
+ * advanced extras that don't fit the ladder (scoped/own-household grants,
+ * channel sends, care-radar scoping, kiosk tokens, verification, approvals…).
+ * Advanced extras are still ceilinged by their module: if the module is OFF,
+ * the extra is not granted either.
  */
 
 export const PERMISSIONS = [
@@ -163,22 +165,22 @@ export const MODULE_CATALOGUE: MatrixModuleDef[] = [
   { key: "calendar", label: "Unified calendar", group: "overview", hint: "Read-only view: access follows Events, Meetings and Volunteers. The highest of those levels applies when this row is unset." },
   { key: "people", label: "People & households", group: "ministry" },
   { key: "groups", label: "Departments", group: "ministry" },
-  { key: "checkin", label: "Check-in", group: "ministry" },
+  { key: "checkin", label: "Check-in", group: "ministry", hint: "Read = view sessions & rosters · Edit = manage sessions · Kiosk device token is an advanced grant" },
   { key: "events", label: "Events & services", group: "ministry" },
   { key: "assets", label: "Assets & Facilities", group: "ministry", hint: "Edit = record maintenance & approve bookings · Create = register assets · Delete = remove records" },
-  { key: "volunteers", label: "Volunteers & scheduling", group: "ministry" },
+  { key: "volunteers", label: "Volunteers & scheduling", group: "ministry", hint: "Read = own schedule & availability · Edit = see the full rota and respond · Create = assign & publish rotas" },
   { key: "care", label: "Care (pastoral cases)", group: "ministry" },
   { key: "pipeline", label: "Follow-up pipeline", group: "ministry" },
   { key: "sermons", label: "Sermon Studio", group: "ministry" },
-  { key: "giving", label: "Giving", group: "finance", hint: "Read = own gifts only · Edit = record gifts · Create = full giving office (sees all donors) · Delete = + reversals" },
-  { key: "accounting", label: "Accounting", group: "finance" },
+  { key: "giving", label: "Giving", group: "finance", hint: "Read = own gifts only · Edit = record gifts · Create = full giving office (sees all donors) · Delete = + reversals · Count-sheet verification & post-to-GL are advanced grants" },
+  { key: "accounting", label: "Accounting", group: "finance", hint: "Read = ledger & reports · Edit = manage books · Voucher request/approval are separate advanced grants" },
   { key: "comms", label: "Communications (SMS/Email/Chat)", group: "finance", hint: "Edit unlocks channel sending" },
   { key: "whatsapp", label: "WhatsApp", group: "finance" },
   { key: "reports", label: "Reports", group: "finance", hint: "Create unlocks board-report generation" },
   { key: "celebration", label: "Celebrations (birthdays & anniversaries)", group: "overview", hint: "View birthdays and wedding anniversaries for this week" },
   { key: "workflows", label: "Workflows (automation)", group: "system" },
-  { key: "documents", label: "Documents (DMS)", group: "system", hint: "Read = browse (access levels still apply per document) · Edit = upload versions & metadata · Create = upload documents + share links · Delete = trash/folders/settings + approve & audit trail" },
-  { key: "admin", label: "Administration", group: "system", hint: "Edit = manage roles & users + audit log" },
+  { key: "documents", label: "Documents (DMS)", group: "system", hint: "Read = browse (access levels still apply per document) · Edit = upload versions & metadata · Create = upload documents + share links · Delete = trash/folders/settings + audit trail · Approve/publish is an advanced grant" },
+  { key: "admin", label: "Administration", group: "system", hint: "Edit = manage roles & users · Audit-log access is a separate advanced grant" },
   { key: "portal", label: "My Portal (self-service)", group: "system", hint: "Edit = also update own household details" },
   { key: "ai", label: "Shepherd AI", group: "ai", hint: "Any ON level = chat with Shepherd AI · Delete = + AI administration (crisis review queue & tool audit trail)" },
   { key: "meetings", label: "Meetings (audio/video)", group: "ministry", hint: "View = join authorized meetings · Edit = + host controls (admit, mute, end) · Create = schedule meetings · Delete = + church meeting policies & activity audit" },
@@ -197,28 +199,51 @@ export const MODULE_CAPABILITIES: Record<ModuleKey, { view: string[]; edit: stri
   calendar:   { view: [], edit: [], create: [], delete: [] },
   people:     { view: ["people.view"], edit: ["people.edit", "people.tags.manage", "people.groups.manage", "people.bulk", "people.notes.view", "people.notes.create"], create: ["people.create", "people.views.manage", "people.import", "people.export"], delete: ["people.archive", "people.merge", "people.customfields.manage", "people.forms.manage"] },
   groups:     { view: ["groups.view"], edit: ["groups.attendance"], create: ["groups.manage"], delete: [] },
-  checkin:    { view: ["checkin.view"], edit: ["checkin.manage"], create: ["checkin.kiosk"], delete: [] },
+  checkin:    { view: ["checkin.view"], edit: ["checkin.manage"], create: [], delete: [] },
   events:     { view: ["events.view"], edit: ["events.manage"], create: [], delete: [] },
   assets:     { view: ["assets.view"], edit: ["assets.edit"], create: ["assets.create"], delete: ["assets.delete"] },
-  volunteers: { view: ["schedule.view", "serving.view.own"], edit: ["schedule.respond"], create: ["schedule.assign", "serving.schedule.manage"], delete: [] },
+  // READ = self-service only (own schedule/availability/blockouts). Seeing the
+  // whole rota, responding for others and running the engine start at EDIT.
+  volunteers: { view: ["serving.view.own"], edit: ["schedule.view", "schedule.respond"], create: ["schedule.assign", "serving.schedule.manage"], delete: [] },
   care:       { view: ["care.view"], edit: ["care.manage"], create: ["care.create"], delete: [] },
   pipeline:   { view: ["pipeline.view", "pipeline.tasks.own"], edit: [], create: ["pipeline.manage", "pipeline.tasks.all"], delete: [] },
   sermons:    { view: ["sermon.view"], edit: ["sermon.edit"], create: ["sermon.create"], delete: ["sermon.manage", "sermon.library.manage"] },
-  giving:     { view: ["giving.view.own", "giving.give"], edit: ["giving.record"], create: ["giving.view.all", "giving.batches.manage", "giving.funds.manage", "giving.pledges.manage", "giving.statements.manage", "giving.verify.usher", "giving.verify.accountant"], delete: ["giving.reverse"] },
-  accounting: { view: ["accounting.view"], edit: ["accounting.manage"], create: ["accounting.vouchers.request"], delete: ["accounting.vouchers.approve"] },
+  // Verification (two-person count / post-to-GL) is an advanced grant, not a
+  // rung: an accountant's ledger access must not silently confer count-sheet
+  // co-signing. Same for WhatsApp/kiosk/device and voucher-approval grants.
+  giving:     { view: ["giving.view.own", "giving.give"], edit: ["giving.record"], create: ["giving.view.all", "giving.batches.manage", "giving.funds.manage", "giving.pledges.manage", "giving.statements.manage"], delete: ["giving.reverse"] },
+  accounting: { view: ["accounting.view"], edit: ["accounting.manage"], create: [], delete: [] },
   comms:      { view: ["comms.view", "comms.chat.use", "consent.view"], edit: ["comms.send", "comms.sms.send", "comms.email.send"], create: ["comms.chat.churchwide"], delete: [] },
   whatsapp:   { view: ["comms.view"], edit: ["comms.whatsapp.send"], create: [], delete: [] },
   reports:    { view: ["reports.view", "reports.board.view"], edit: [], create: ["reports.board.generate", "reports.templates.manage"], delete: [] },
   celebration: { view: ["celebrations.view"], edit: [], create: [], delete: [] },
   workflows:  { view: ["workflows.view"], edit: ["workflows.manage"], create: [], delete: [] },
   // Documents: creators can also mint share links; the delete rung carries the
-  // office-manager extras (approve/publish, audit trail, settings, folders).
-  documents:  { view: ["documents.view"], edit: ["documents.edit"], create: ["documents.create", "documents.share"], delete: ["documents.delete", "documents.approve", "documents.audit", "documents.settings"] },
-  admin:      { view: ["admin.view"], edit: ["admin.manage", "audit.view"], create: [], delete: [] },
+  // office-manager extras (purge, audit trail, settings). Approve/publish is an
+  // advanced workflow grant so a READ/EDIT role can be trusted to approve.
+  documents:  { view: ["documents.view"], edit: ["documents.edit"], create: ["documents.create", "documents.share"], delete: ["documents.delete", "documents.audit", "documents.settings"] },
+  // audit.view is delegable on its own (e.g. finance reviewing the giving
+  // trail) — it is an advanced grant, not implied by "manage roles & users".
+  admin:      { view: ["admin.view"], edit: ["admin.manage"], create: [], delete: [] },
   portal:     { view: ["portal.use"], edit: ["people.edit.own_household"], create: [], delete: [] },
   ai:         { view: ["ai.use"], edit: ["ai.use"], create: ["ai.use"], delete: ["ai.use", "ai.admin"] },
   meetings:   { view: ["meetings.view"], edit: ["meetings.view", "meetings.create"], create: ["meetings.view", "meetings.create"], delete: ["meetings.view", "meetings.admin"] },
 };
+
+/**
+ * Permissions that are governed by a module's access level. When a role has a
+ * stored matrix these keys are authoritative — the flat RolePermission rows for
+ * them are ignored, so lowering a module level genuinely revokes access.
+ */
+export const LADDER_PERMISSIONS: ReadonlySet<string> = new Set(
+  MODULE_KEYS.flatMap((key) => {
+    const cap = MODULE_CAPABILITIES[key];
+    return [...cap.view, ...cap.edit, ...cap.create, ...cap.delete];
+  })
+);
+
+/** Advanced grants that live outside the module ladder (toggled explicitly). */
+export const EXTRA_PERMISSIONS: readonly string[] = PERMISSIONS.filter((p) => !LADDER_PERMISSIONS.has(p));
 
 export type AccessMatrix = Partial<Record<ModuleKey, number>>;
 
@@ -315,6 +340,97 @@ export function moduleAccessForRoles(
     ) as AccessLevel;
   }
   return merged;
+}
+
+type RolePermissionShape = {
+  key: string;
+  accessMatrix?: string | null;
+  permissions?: { permission: string }[];
+};
+
+/** Advance (non-ladder) grants held by a role, ignoring duplicated ladder keys. */
+export function roleExtraPermissions(role: Pick<RolePermissionShape, "permissions">): string[] {
+  return (role.permissions ?? [])
+    .map((p) => p.permission)
+    .filter((p) => p !== "*" && !LADDER_PERMISSIONS.has(p));
+}
+
+/**
+ * The module an advanced grant belongs to. Advanced grants are still subject to
+ * the module ceiling: a documents-approval grant cannot unlock the Documents
+ * API when the Documents module is OFF. `null` = cross-cutting (audit trail).
+ */
+const EXTRA_PERMISSION_MODULE: [string, ModuleKey][] = [
+  ["people.notes.confidential", "people"],
+  ["people.edit.own_household", "portal"],
+  ["giving.view.pastor", "giving"],
+  ["giving.verify.", "giving"],
+  ["accounting.vouchers.", "accounting"],
+  ["checkin.kiosk", "checkin"],
+  ["documents.approve", "documents"],
+  ["care.risk.", "care"],
+  ["comms.whatsapp.send", "whatsapp"],
+  ["comms.", "comms"],
+];
+
+export function moduleForExtraPermission(key: string): ModuleKey | null {
+  for (const [prefix, module] of EXTRA_PERMISSION_MODULE) {
+    if (key === prefix || (prefix.endsWith(".") && key.startsWith(prefix))) return module;
+  }
+  return null;
+}
+
+function expandPermissionToken(key: string, add: (p: string) => void) {
+  if (key === "*") {
+    for (const p of PERMISSIONS) add(p);
+  } else if (key.endsWith(".*")) {
+    const prefix = key.slice(0, -1);
+    for (const p of PERMISSIONS) if (p.startsWith(prefix)) add(p);
+  } else {
+    add(key);
+  }
+}
+
+/**
+ * Effective flat permissions for a membership.
+ *
+ * The matrix is AUTHORITATIVE for ladder keys: if a role has a stored matrix,
+ * its levels replace any matching flat rows (old seeds, imports and legacy
+ * bundles cannot keep a switched-off module alive). Advanced grants survive
+ * only while their module remains ON in the merged matrix. Roles that predate
+ * the matrix have no stored matrix — their flat bundle is honoured and a
+ * matrix is derived for display, so nothing breaks before an admin saves them.
+ */
+export function effectivePermissionsForRoles(roles: RolePermissionShape[]): string[] {
+  const out = new Set<string>();
+  const add = (p: string) => out.add(p);
+  const merged = moduleAccessForRoles(roles);
+
+  for (const role of roles) {
+    const flat = (role.permissions ?? []).map((p) => p.permission);
+    if (role.key === "owner" || flat.includes("*")) return [...PERMISSIONS];
+
+    const stored = parseAccessMatrix(role.accessMatrix);
+    if (!stored) {
+      // Legacy role: no matrix yet — keep its explicit bundle untouched.
+      for (const p of flat) expandPermissionToken(p, add);
+      continue;
+    }
+
+    for (const p of flat) {
+      if (LADDER_PERMISSIONS.has(p)) continue; // matrix owns ladder keys
+      const module = moduleForExtraPermission(p);
+      if (module && (merged[module] ?? 0) < 1) continue; // module is OFF
+      expandPermissionToken(p, add);
+    }
+    for (const p of permissionsForMatrix(stored)) out.add(p);
+  }
+  return [...out];
+}
+
+/** Convenience wrapper for a single role. */
+export function effectivePermissionsForRole(role: RolePermissionShape): string[] {
+  return effectivePermissionsForRoles([role]);
 }
 
 /** Validate an incoming matrix payload — unknown modules or levels rejected. */
@@ -434,7 +550,17 @@ export const SYSTEM_ROLES: Record<string, SystemRoleDef> = {
       pipeline: 4, sermons: 4, giving: 4, accounting: 4, comms: 4, whatsapp: 4, reports: 4,
       workflows: 4, admin: 4, documents: 4, portal: 4, ai: 4,
     }),
-    extras: ["people.notes.confidential"],
+    // Advanced grants that are deliberately outside the ladder above.
+    extras: [
+      "people.notes.confidential",
+      "checkin.kiosk",
+      "giving.verify.usher",
+      "giving.verify.accountant",
+      "accounting.vouchers.request",
+      "accounting.vouchers.approve",
+      "documents.approve",
+      "audit.view",
+    ],
   },
   finance: {
     key: "finance",
@@ -455,7 +581,7 @@ export const SYSTEM_ROLES: Record<string, SystemRoleDef> = {
       pipeline: 3, sermons: 3, giving: 1, accounting: 1, comms: 2, whatsapp: 1,
       reports: 2, documents: 2, portal: 2, ai: 4,
     }),
-    extras: ["giving.view.pastor", "care.risk.view.all", "care.risk.manage", "pipeline.tasks.all", "people.notes.confidential", "accounting.vouchers.approve", "documents.approve"],
+    extras: ["giving.view.pastor", "care.risk.view.all", "care.risk.manage", "people.notes.confidential", "accounting.vouchers.approve", "documents.approve"],
   },
   head_usher: {
     key: "head_usher",
@@ -465,7 +591,7 @@ export const SYSTEM_ROLES: Record<string, SystemRoleDef> = {
       dashboard: 1, people: 1, checkin: 3, events: 2, assets: 1, volunteers: 2, care: 1,
       giving: 2, comms: 1, documents: 1, portal: 1, ai: 1,
     }),
-    extras: ["giving.verify.usher"],
+    extras: ["giving.verify.usher", "checkin.kiosk"],
   },
   minister: {
     key: "minister",
@@ -496,7 +622,7 @@ export const SYSTEM_ROLES: Record<string, SystemRoleDef> = {
       people: 1, checkin: 1, events: 1, volunteers: 1, pipeline: 1,
       giving: 1, comms: 1, documents: 1, portal: 1, ai: 1,
     }),
-    extras: ["checkin.kiosk", "pipeline.tasks.own"],
+    extras: ["checkin.kiosk"],
   },
   member: {
     key: "member",

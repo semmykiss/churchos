@@ -1399,12 +1399,12 @@ export const AI_TOOLS: AiToolDef[] = [
   {
     name: "getFundsAndPledges",
     label: "Funds & pledges",
-    description: "LIVE giving funds, year-to-date received per fund, pledge campaigns and (for finance roles) donation batches. Never includes individual donor records.",
+    description: "LIVE giving funds, year-to-date received per fund, pledge campaigns and (for finance roles) donation batches. Never includes individual donor records. Requires church-wide giving or accounting visibility.",
     argsSpec: '{} — no arguments',
-    anyOf: ["giving.view.own", "giving.view.all"],
-    module: "giving",
+    anyOf: ["giving.view.all", "accounting.view"],
+    module: ["giving", "accounting"],
     run: async (_args, ctx) => {
-      if (!assertPerm(ctx, ["giving.view.own", "giving.view.all"])) return deniedResult("getFundsAndPledges");
+      if (!assertPerm(ctx, ["giving.view.all", "accounting.view"])) return deniedResult("getFundsAndPledges");
       const [funds, pledges] = await Promise.all([listFunds(ctx.user), listPledges(ctx.user, {})]);
       let batches: { name?: string; totalCents?: number; donationCount?: number; status?: string }[] = [];
       if (can(ctx.user, "giving.view.all")) {
@@ -1555,7 +1555,12 @@ export const AI_TOOLS: AiToolDef[] = [
     module: "volunteers",
     run: async (args, ctx) => {
       if (!assertPerm(ctx, ["schedule.view", "serving.view.own", "schedule.assign", "serving.schedule.manage"])) return deniedResult("getServingOverview");
-      const view = typeof args.view === "string" ? args.view.trim() : "plans";
+      const requested = typeof args.view === "string" ? args.view.trim() : "";
+      const canRoster = canAny(ctx.user, ["schedule.view", "schedule.assign", "serving.schedule.manage"]);
+      // READ-only volunteers get self-service only; whole-rota health/plans need
+      // the roster grant (volunteers EDIT or higher in the matrix).
+      if (!canRoster && requested !== "mine") return deniedResult("getServingOverview");
+      const view = requested || (canRoster ? "plans" : "mine");
       let title = "Serving";
       let stats: { label: string; value: string }[] = [];
       let rows: (string | number)[][] = [];

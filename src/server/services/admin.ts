@@ -3,7 +3,7 @@ import { db } from "@/server/db";
 import { audit, j } from "@/server/audit";
 import { deliverEmail, emailActive } from "@/server/services/integrations";
 import { badRequest, notFound, forbidden } from "@/server/http";
-import { PERMISSIONS, can, type SessionUser } from "@/server/permissions";
+import { PERMISSIONS, LADDER_PERMISSIONS, effectivePermissionsForRoles, can, type SessionUser } from "@/server/permissions";
 import { resolveOrgLogoUrl } from "@/server/services/documents";
 import { storage } from "@/server/services/documents/storage";
 
@@ -48,6 +48,8 @@ export function permissionCatalogue() {
       key,
       module,
       label: LABEL_OVERRIDES[key] ?? `${actions[action] ?? "Access"} ${MODULE_LABELS[module] ?? module}`,
+      // Ladder keys cannot be toggled independently — their module level owns them.
+      managedByMatrix: LADDER_PERMISSIONS.has(key),
     };
   });
 }
@@ -59,14 +61,14 @@ export async function permissionMatrix(user: SessionUser) {
     orderBy: [{ isSystem: "desc" }, { name: "asc" }],
   });
   const matrix: Record<string, string[]> = {};
-  for (const r of roles) matrix[r.key] = r.permissions.map((p) => p.permission);
+  for (const r of roles) matrix[r.key] = effectivePermissionsForRoles([r]);
   return {
     roles: roles.map((r) => ({ key: r.key, name: r.name, permissions: matrix[r.key] })),
     permissions: permissionCatalogue(),
     matrix,
-    // "who can see giving?" — computed, not hardcoded
+    // "who can see giving?" — computed from effective grants, not hardcoded
     whoSeesGiving: roles
-      .filter((r) => matrix[r.key].includes("giving.view") || matrix[r.key].includes("*"))
+      .filter((r) => matrix[r.key].includes("giving.view.all") || matrix[r.key].includes("giving.view.own"))
       .map((r) => r.key),
   };
 }

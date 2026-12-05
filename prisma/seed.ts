@@ -197,8 +197,9 @@ async function main() {
       orgId: org.id, key: "worship_team", name: "Worship Team",
       description: "Custom role — scheduling, check-in and comms visibility for worship team members.",
       isSystem: false,
-      accessMatrix: JSON.stringify({ dashboard: 1, checkin: 1, events: 1, volunteers: 1, comms: 1, portal: 1, ai: 1 }),
-      permissions: { create: ["schedule.view", "schedule.respond", "serving.view.own", "checkin.view", "comms.view", "comms.chat.use", "events.view", "reports.view", "portal.use"].map((p) => ({ permission: p })) },
+      accessMatrix: JSON.stringify({ dashboard: 1, checkin: 1, events: 1, volunteers: 2, comms: 1, portal: 1, ai: 1 }),
+      // Advanced grants only — ladder keys are derived from the matrix.
+      permissions: { create: [] },
     },
   });
   roles["worship_team"] = worshipRole.id;

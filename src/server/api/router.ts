@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { getSessionUser, getKioskContext } from "@/server/auth";
 import { getPartnerSessionUser, partnerCan, type PartnerPrincipal } from "@/server/partner-auth";
-import { can, type SessionUser } from "@/server/permissions";
+import { can, moduleLevel, type SessionUser } from "@/server/permissions";
 import { ApiError, unauthorized, forbidden, notFound, jsonOk } from "@/server/http";
 import { PARTNER_CSRF_HEADER } from "@/lib/api-constants";
 import type { JsonRecord } from "@/server/api/body";
@@ -51,6 +51,54 @@ export function route(def: RouteDef) {
 
 export function getRoutes(): readonly RouteDef[] {
   return routes;
+}
+
+/**
+ * Module ceiling for the few permission keys that intentionally span modules.
+ *
+ * Most permissions belong to exactly one module, so the flat-key gate already
+ * matches the matrix. These keys are shared:
+ *   • reports.view  — Reports and the dashboard summary widget
+ *   • comms.view    — Communications and WhatsApp (a channel of Comms)
+ *   • meetings.view — Meetings only, but the ladder repeats it per tier
+ * A role with dashboard-only access must not inherit the whole Reports API, and
+ * a WhatsApp-only role must not read SMS/email/campaigns (and vice versa).
+ */
+function assertModuleCeiling(user: SessionUser, segments: string[], permission: string | undefined) {
+  const level = (key: string) => moduleLevel(user, key);
+
+  if (permission === "reports.view") {
+    if (segments[0] === "admin") {
+      // Setup checklist: dashboard readers may see it too.
+      if (level("reports") < 1 && level("dashboard") < 1) {
+        throw forbidden("Reports is turned off for your role.");
+      }
+      return;
+    }
+    if (level("reports") >= 1) return;
+    // The dashboard's "This Week" widget reads this single summary endpoint.
+    if (segments[0] === "reports" && segments[1] === "this-week" && level("dashboard") >= 1) return;
+    throw forbidden("Reports is turned off for your role.");
+  }
+
+  if (permission === "comms.view") {
+    // WhatsApp is a channel module with its own switch; everything else
+    // (messages, campaigns, segments, consent) belongs to Communications.
+    const needed = segments[0] === "whatsapp" ? "whatsapp" : "comms";
+    if (level(needed) < 1) {
+      throw forbidden(`${needed === "whatsapp" ? "WhatsApp" : "Communications"} is turned off for your role.`);
+    }
+    return;
+  }
+
+  if (permission === "meetings.view" && level("meetings") < 1) {
+    throw forbidden("Meetings is turned off for your role.");
+  }
+
+  // Shepherd AI's own surface (info, conversations, compliance views).
+  if (segments[0] === "ai" && level("ai") < 1) {
+    throw forbidden("Shepherd AI is turned off for your role.");
+  }
 }
 
 function matchPattern(pattern: string, segments: string[]): Record<string, string> | null {
@@ -179,6 +227,7 @@ export async function dispatch(req: Request, segments: string[]): Promise<Respon
       if (def.permission && !can(user, def.permission)) {
         throw forbidden(`Requires "${def.permission}" permission.`);
       }
+      if (user) assertModuleCeiling(user, segments, def.permission);
     }
 
     let body: JsonRecord | undefined = undefined;

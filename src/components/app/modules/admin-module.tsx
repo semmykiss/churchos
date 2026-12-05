@@ -59,6 +59,7 @@ interface AccessRole {
   name: string;
   description: string | null;
   isSystem: boolean;
+  /** Advanced grants only — ladder permissions are derived from accessMatrix. */
   permissions: string[];
   /** Per-module access levels: 0=OFF 1=READ 2=EDIT 3=CREATE 4=DELETE. */
   accessMatrix: Record<string, number>;
@@ -68,7 +69,7 @@ interface AccessRole {
 interface MatrixModule { key: string; label: string; group: string; hint?: string }
 interface AccessDTO {
   roles: AccessRole[];
-  permissions: { key: string; module: string; label: string }[];
+  permissions: { key: string; module: string; label: string; managedByMatrix?: boolean }[];
   modules: MatrixModule[];
   whoSeesGiving: string[];
   canManage: boolean;
@@ -214,8 +215,8 @@ export default function AdminModule({ user }: ModuleProps) {
 }
 
 // ── Roles & permissions ──────────────────────────────────────────────────────
-function groupByModule(perms: { key: string; module: string; label: string }[]) {
-  const out: { module: string; perms: { key: string; label: string }[] }[] = [];
+function groupByModule(perms: { key: string; module: string; label: string; managedByMatrix?: boolean }[]) {
+  const out: { module: string; perms: { key: string; label: string; managedByMatrix?: boolean }[] }[] = [];
   for (const p of perms) {
     let m = out.find((x) => x.module === p.module);
     if (!m) { m = { module: p.module, perms: [] }; out.push(m); }
@@ -434,7 +435,7 @@ function AccessTab({ onManageUsers }: { onManageUsers: () => void }) {
                             <AlertDialogHeader>
                               <AlertDialogTitle>Delete the &quot;{role.name}&quot; role?</AlertDialogTitle>
                               <AlertDialogDescription>
-                                This removes the role and its {role.permissions.length} permissions. Roles still assigned to members cannot be deleted.
+                                This removes the role, its module access levels and its {role.permissions.length} advanced grants. Roles still assigned to members cannot be deleted.
                                 This action is audited.
                               </AlertDialogDescription>
                             </AlertDialogHeader>
@@ -478,30 +479,45 @@ function AccessTab({ onManageUsers }: { onManageUsers: () => void }) {
                       onSave={(accessMatrix) => matrixMut.mutate({ roleId: role.id, accessMatrix })}
                     />
                   ) : (
-                    groupByModuleForRole(d.permissions).filter((g) => !HIDDEN_PERM_GROUPS.has(g.module)).map((m) => (
+                    <>
+                    <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                      These are <span className="font-medium text-foreground">advanced grants</span> beyond the module ladder
+                      (confidential notes, giving verification, kiosk devices, voucher approval, audit access, channel sends).
+                      Keys marked <span className="font-medium text-foreground">Access level</span> are controlled by the
+                      module matrix in <span className="font-medium text-foreground">Access levels</span>.
+                    </p>
+                    {groupByModuleForRole(d.permissions).filter((g) => !HIDDEN_PERM_GROUPS.has(g.module)).map((m) => (
                       <div key={m.module}>
                         <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{m.module}</p>
                         <div className="grid gap-2 sm:grid-cols-2">
                           {m.perms.map((p) => {
+                            const managed = p.managedByMatrix === true;
                             const has = role.key === "owner" || role.permissions.includes(p.key) || role.permissions.includes("*");
                             return (
-                              <div key={p.key} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
+                              <div key={p.key} className={cn("flex items-center justify-between gap-3 rounded-md border px-3 py-2", managed && "bg-muted/30")}>
                                 <div className="min-w-0">
                                   <p className="truncate text-sm font-medium">{p.label}</p>
                                   <p className="font-mono text-[10px] text-muted-foreground">{p.key}</p>
                                 </div>
-                                <Switch
-                                  checked={has}
-                                  disabled={!canManage || role.key === "owner" || permMut.isPending}
-                                  onCheckedChange={() => togglePerm(role, p.key)}
-                                  aria-label={`${has ? "Revoke" : "Grant"} ${p.key} for ${role.name}`}
-                                />
+                                {managed ? (
+                                  <Badge variant="outline" className="shrink-0 text-[10px]" title="Set this module's Access level instead">
+                                    Access level
+                                  </Badge>
+                                ) : (
+                                  <Switch
+                                    checked={has}
+                                    disabled={!canManage || role.key === "owner" || permMut.isPending}
+                                    onCheckedChange={() => togglePerm(role, p.key)}
+                                    aria-label={`${has ? "Revoke" : "Grant"} ${p.key} for ${role.name}`}
+                                  />
+                                )}
                               </div>
                             );
                           })}
                         </div>
                       </div>
-                    ))
+                    ))}
+                    </>
                   )}
                 </CardContent>
               </Card>
@@ -530,7 +546,7 @@ function AccessTab({ onManageUsers }: { onManageUsers: () => void }) {
   );
 }
 
-function groupByModuleForRole(perms: { key: string; module: string; label: string }[]) {
+function groupByModuleForRole(perms: { key: string; module: string; label: string; managedByMatrix?: boolean }[]) {
   return groupByModule(perms);
 }
 
@@ -670,7 +686,7 @@ function LevelsEditor({ role, modules, canManage, saving, onSave }: {
 
 // ── full matrix (editable) ───────────────────────────────────────────────────
 function MatrixView({ modules, roles, canManage, onToggle, pending }: {
-  modules: { module: string; perms: { key: string; label: string }[] }[];
+  modules: { module: string; perms: { key: string; label: string; managedByMatrix?: boolean }[] }[];
   roles: AccessRole[];
   canManage: boolean;
   onToggle: (role: AccessRole, permKey: string) => void;
@@ -709,10 +725,12 @@ function MatrixView({ modules, roles, canManage, onToggle, pending }: {
                     </TableCell>
                     {roles.map((r) => {
                       const has = hasPerm(r, p.key);
-                      const editable = canManage && r.key !== "owner";
+                      const editable = canManage && r.key !== "owner" && p.managedByMatrix !== true;
                       return (
                         <TableCell key={r.id} className="text-center">
-                          {editable ? (
+                          {p.managedByMatrix ? (
+                            <span className="text-[10px] text-muted-foreground" title="Controlled by the module's Access level">via level</span>
+                          ) : editable ? (
                             <button
                               type="button"
                               disabled={pending}
@@ -746,7 +764,7 @@ function MatrixView({ modules, roles, canManage, onToggle, pending }: {
 // ── role dialogs ─────────────────────────────────────────────────────────────
 function NewRoleDialog({ roles, catalogue, onClose, onCreated }: {
   roles: AccessRole[];
-  catalogue: { key: string; module: string; label: string }[];
+  catalogue: { key: string; module: string; label: string; managedByMatrix?: boolean }[];
   onClose: () => void;
   onCreated: (roleId: string) => void;
 }) {
@@ -760,9 +778,10 @@ function NewRoleDialog({ roles, catalogue, onClose, onCreated }: {
     setPending(true);
     try {
       const template = roles.find((r) => r.id === startFrom);
+      // Only advanced grants are stored as rows; ladder keys come from the matrix.
       const permissions = template
         ? template.permissions.includes("*")
-          ? catalogue.map((p) => p.key)
+          ? catalogue.filter((p) => p.managedByMatrix !== true).map((p) => p.key)
           : template.permissions
         : [];
       // copy the module access ladder too (owner expands to full)
@@ -901,7 +920,7 @@ function DuplicateRoleDialog({ role, onClose, onCreated }: { role: AccessRole; o
         <DialogHeader>
           <DialogTitle>Duplicate &quot;{role.name}&quot;</DialogTitle>
           <DialogDescription>
-            Creates an editable custom role with the same {role.key === "owner" ? "full (expanded)" : ""} permission bundle — {role.key === "owner" ? "every permission" : `${role.permissions.length} permissions`}.
+            Creates an editable custom role with the same access levels{role.key === "owner" ? "" : ` and ${role.permissions.length} advanced grants`}{role.key === "owner" ? " and every advanced grant (expanded)" : ""}.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-1.5">
@@ -1190,7 +1209,7 @@ function RoleCheckList({ roles, selected, onToggle }: {
               {r.key === "owner" ? <Badge variant="outline" className="border-warning/40 text-[10px] text-warning">Full access</Badge> : null}
             </span>
             <span className="block truncate font-mono text-[10px] text-muted-foreground">
-              {r.key} · {r.key === "owner" ? "every permission" : `${r.permissions.length} permissions`} · {r.memberCount} assigned
+              {r.key} · {r.key === "owner" ? "every permission" : `${r.permissions.length} advanced grants`} · {r.memberCount} assigned
             </span>
           </span>
         </label>
