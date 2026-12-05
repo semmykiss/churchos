@@ -787,14 +787,19 @@ export async function cancelRecurringGift(user: SessionUser, id: string, meta: {
 export async function listStatements(user: SessionUser, taxYear?: number) {
   const where: any = { orgId: user.orgId, ...(taxYear ? { taxYear } : {}) };
   if (givingScope(user) === "own") {
-    // a member's statements are keyed by the STATEMENT UNIT (household head's
-    // personId) — scope to their personId OR the household they belong to
+    // Statements are financial records about the statement unit. A self-service
+    // viewer gets their OWN statement, plus household statements only when they
+    // are that household's head. Mere membership must not expose another
+    // household member's giving totals.
     if (user.personId) {
-      const memberships = await db.householdMember.findFirst({
-        where: { personId: user.personId, endedAt: null },
-        select: { householdId: true },
+      const headed = await db.household.findMany({
+        where: { orgId: user.orgId, headPersonId: user.personId },
+        select: { id: true },
       });
-      where.OR = [{ personId: user.personId }, ...(memberships ? [{ householdId: memberships.householdId }] : [])];
+      where.OR = [
+        { personId: user.personId },
+        ...(headed.length ? [{ householdId: { in: headed.map((h) => h.id) } }] : []),
+      ];
     } else {
       where.personId = "__none__";
     }

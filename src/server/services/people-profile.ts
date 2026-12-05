@@ -212,6 +212,9 @@ export async function getPersonProfile(user: SessionUser, personId: string) {
   // ── family ────────────────────────────────────────────────────────────────
   // Full contact gating (same rule the classic detail uses for guardian phones)
   const contactFull = tier === "staff" || tier === "finance" || tier === "self" || tier === "parent";
+  // Pickup/custody flags and children's ages are family-safety fields — finance
+  // visibility of giving never unlocks them.
+  const familySensitive = tier === "staff" || tier === "self" || tier === "parent";
   const showAddress = addressVisible(tier);
 
   const hh = person.householdLinks[0]?.household;
@@ -234,7 +237,7 @@ export async function getPersonProfile(user: SessionUser, personId: string) {
             role: m.role,
             isThisPerson: m.person.id === personId,
             // ages of OTHERS only leak to tiers that may see birthdates anyway
-            age: contactFull ? ageFromBirthdate(m.person.birthdate) : null,
+            age: familySensitive ? ageFromBirthdate(m.person.birthdate) : null,
           })),
       }
     : null;
@@ -258,8 +261,8 @@ export async function getPersonProfile(user: SessionUser, personId: string) {
         photoUrl: g.photoUrl,
         phone: contactFull ? g.phone : null,
         relationshipType: rel.relationshipType ?? (rel.isGuardian ? "guardian" : "other"),
-        authorizedPickup: rel.authorizedPickup,
-        custodyRestricted: rel.custodyRestricted,
+        authorizedPickup: familySensitive ? rel.authorizedPickup : null,
+        custodyRestricted: familySensitive ? rel.custodyRestricted : null,
         isPrimary: idx === 0,
       };
     })
@@ -281,7 +284,7 @@ export async function getPersonProfile(user: SessionUser, personId: string) {
         personId: c.id,
         name: `${c.firstName} ${c.lastName}`,
         photoUrl: c.photoUrl,
-        age: contactFull ? ageFromBirthdate(c.birthdate) : null,
+        age: familySensitive ? ageFromBirthdate(c.birthdate) : null,
         relationshipType: rel.relationshipType ?? (rel.isGuardian ? "guardian" : "other"),
         isPrimary: idx === 0,
       };

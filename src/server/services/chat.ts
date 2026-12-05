@@ -2,6 +2,7 @@ import { db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { badRequest, forbidden, notFound } from "@/server/http";
 import { can, type SessionUser } from "@/server/permissions";
+import { buildViewerScope, serializePersonCore } from "@/server/services/people-serializer";
 import { notifyChatDelete, notifyChatMessage, notifyChatRead } from "@/server/chat-realtime";
 import { markEntityRead, pushNotifications, userIdsForPersons } from "@/server/services/notifications";
 
@@ -571,8 +572,15 @@ export async function directory(user: SessionUser, search?: string) {
     },
     orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
     take: 30,
-    select: { id: true, firstName: true, lastName: true, preferredName: true, email: true, lifecycleStage: true },
+    select: {
+      id: true, firstName: true, lastName: true, preferredName: true,
+      email: true, lifecycleStage: true, phone: true, birthdate: true,
+      gender: true, status: true, membershipStatus: true, photoUrl: true,
+      firstVisitAt: true, lastActivityAt: true, directoryPrivacy: true,
+      householdLinks: { where: { endedAt: null }, select: { householdId: true } },
+    },
   });
+  const viewer = await buildViewerScope(user);
   const withPortal = people.length
     ? new Set(
         (
@@ -584,14 +592,22 @@ export async function directory(user: SessionUser, search?: string) {
       )
     : new Set<string>();
   return {
-    items: people.map((p) => ({
-      id: p.id,
-      name: personName(p),
-      preferredName: p.preferredName,
-      email: p.email,
-      stage: p.lifecycleStage,
-      hasPortalAccess: withPortal.has(p.id),
-    })),
+    // Directory privacy applies here too — chat is not a back door around the
+    // People serializer. hasPortalAccess is staff-only account metadata.
+    items: people.map((p) => {
+      const safe = serializePersonCore(viewer, {
+        ...p,
+        householdLinks: p.householdLinks.map((h) => ({ role: "member", household: { id: h.householdId, name: "" } })),
+      });
+      return {
+        id: p.id,
+        name: personName(p),
+        preferredName: p.preferredName,
+        email: safe.email,
+        stage: safe.viewerTier === "member" ? null : p.lifecycleStage,
+        hasPortalAccess: viewer.isStaff || viewer.isFinance ? withPortal.has(p.id) : false,
+      };
+    }),
   };
 }
 

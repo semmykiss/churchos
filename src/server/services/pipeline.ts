@@ -407,6 +407,11 @@ export async function completeTask(user: SessionUser, id: string, outcomeNote?: 
 
 export async function listJourney(user: SessionUser, personId: string) {
   if (!can(user, "pipeline.view")) throw forbidden('Requires "pipeline.view" permission.');
+  // Connection notes and task outcomes are personal follow-up history. Board
+  // visibility (READ) is not enough — staff-level task visibility is required.
+  if (!can(user, "pipeline.tasks.all") && !can(user, "people.edit")) {
+    throw forbidden("Reading another person's follow-up journey requires the Pipeline Create level or People Edit.");
+  }
   const person = await db.person.findFirst({ where: { id: personId, orgId: user.orgId, deletedAt: null } });
   if (!person) throw notFound("Person not found.");
   const pos = await db.personPipelinePosition.findUnique({ where: { personId } });

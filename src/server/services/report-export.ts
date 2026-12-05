@@ -1,8 +1,8 @@
 import ExcelJS from "exceljs";
 import { db } from "@/server/db";
 import { audit } from "@/server/audit";
-import { badRequest, notFound } from "@/server/http";
-import type { SessionUser } from "@/server/permissions";
+import { badRequest, forbidden, notFound } from "@/server/http";
+import { can, type SessionUser } from "@/server/permissions";
 import * as reports from "@/server/services/reports";
 import * as dataHealth from "@/server/services/data-health";
 import { deliverEmail } from "@/server/services/integrations";
@@ -109,6 +109,12 @@ export async function exportReport(
   format: "xlsx" | "csv",
   q: URLSearchParams,
 ): Promise<{ body: Uint8Array | string; filename: string; mime: string }> {
+  // Exporting creates a portable copy of member-level report data. READ access
+  // is for on-screen reporting only — downloads and email delivery need the
+  // Reports CREATE rung (reports.board.generate), which is audited.
+  if (!can(user, "reports.board.generate")) {
+    throw forbidden("Exporting and emailing reports requires the Reports Create level (reports.board.generate).");
+  }
   const kind = assertKind(kindInput);
   const { summary, sheets } = await buildSheets(user, kind, q);
   const stamp = new Date().toISOString().slice(0, 10);

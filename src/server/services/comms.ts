@@ -1,8 +1,10 @@
 import { db } from "@/server/db";
 import { audit, j } from "@/server/audit";
 import { badRequest, forbidden, notFound } from "@/server/http";
-import { canSendChannel, CHANNEL_SEND_PERMISSION, type SessionUser } from "@/server/permissions";
+import { can, canSendChannel, CHANNEL_SEND_PERMISSION, type SessionUser } from "@/server/permissions";
 import { deliverEmail, deliverSms, emailActive, smsActive } from "@/server/services/integrations";
+import { buildViewerScope, serializePersonCore } from "@/server/services/people-serializer";
+import { canEditPerson } from "@/server/services/people";
 import { activeAccountFor, sendOutbound } from "@/server/services/whatsapp/provider";
 import { creditBalance, smsSegments, spendCredits, ensureSeedCredits } from "@/server/services/sms-credits";
 
@@ -289,17 +291,29 @@ export async function getMessage(user: SessionUser, id: string) {
   if (!message) throw notFound("Message not found.");
   const recipients = await db.messageRecipient.findMany({ where: { messageId: message.id }, orderBy: { id: "asc" } });
   const personIds = [...new Set(recipients.map((r) => r.personId))];
-  const people = personIds.length ? await db.person.findMany({ where: { id: { in: personIds } } }) : [];
-  const pMap = new Map(people.map((p) => [p.id, p] as const));
+  const people = personIds.length ? await db.person.findMany({
+    where: { id: { in: personIds }, orgId: user.orgId },
+    include: { householdLinks: { where: { endedAt: null }, select: { householdId: true } } },
+  }) : [];
+  const viewer = await buildViewerScope(user);
+  const pMap = new Map(people.map((p) => [p.id, {
+    ...p,
+    householdLinks: p.householdLinks.map((h) => ({ role: "member", household: { id: h.householdId, name: "" } })),
+  }] as const));
   const stats = (await messageStats(user.orgId, [message.id]))[message.id] ?? { total: 0, delivered: 0, bounced: 0, failed: 0, costCents: 0 };
   return {
     message: toMessageDTO(message, stats),
     recipients: recipients.map((r) => {
       const p = pMap.get(r.personId);
+      // Delivery addresses are contact data — staff/self/leader tiers only.
+      const safe = p ? serializePersonCore(viewer, p) : null;
+      const isEmail = String(r.channel ?? "").toLowerCase() === "email";
+      const visible = isEmail ? safe?.email ?? null : safe?.phone ?? null;
+      const privileged = !!safe && ["staff", "finance", "self", "parent", "leader"].includes(safe.viewerTier);
       return {
         personId: r.personId,
         name: p ? `${p.firstName} ${p.lastName}` : "Unknown",
-        address: r.address,
+        address: privileged ? r.address : visible,
         status: r.status,
         channel: r.channel,
         attempts: r.attempts ? j<any[]>(r.attempts, []) : undefined,
@@ -800,7 +814,20 @@ export async function listConsent(user: SessionUser, search?: string) {
     const s = search.trim();
     where.OR = [{ firstName: { contains: s } }, { lastName: { contains: s } }, { email: { contains: s } }];
   }
-  const people = await db.person.findMany({ where, orderBy: [{ lastName: "asc" }, { firstName: "asc" }], take: 50 });
+  const people = await db.person.findMany({
+    where,
+    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
+    take: 50,
+    select: {
+      id: true, firstName: true, lastName: true, preferredName: true,
+      email: true, phone: true, birthdate: true, gender: true,
+      status: true, lifecycleStage: true, membershipStatus: true,
+      photoUrl: true, firstVisitAt: true, lastActivityAt: true,
+      directoryPrivacy: true,
+      householdLinks: { where: { endedAt: null }, select: { householdId: true } },
+    },
+  });
+  const viewer = await buildViewerScope(user);
   const prefs = people.length
     ? await db.communicationPreference.findMany({ where: { orgId: user.orgId, personId: { in: people.map((p) => p.id) } } })
     : [];
@@ -809,19 +836,27 @@ export async function listConsent(user: SessionUser, search?: string) {
     byPerson.set(pref.personId, [...(byPerson.get(pref.personId) ?? []), pref]);
   }
   return {
-    items: people.map((p) => ({
-      personId: p.id,
-      name: `${p.firstName} ${p.lastName}`,
-      email: p.email,
-      phone: p.phone,
-      prefs: (byPerson.get(p.id) ?? []).map((pref) => ({
-        channel: pref.channel,
-        category: pref.category,
-        optedIn: pref.optedIn,
-        source: pref.source,
-        updatedAt: pref.updatedAt,
-      })),
-    })),
+    items: people.map((p) => {
+      const safe = serializePersonCore(viewer, {
+        ...p,
+        householdLinks: p.householdLinks.map((h) => ({ role: "member", household: { id: h.householdId, name: "" } })),
+      });
+      return {
+        personId: p.id,
+        name: `${p.firstName} ${p.lastName}`,
+        email: safe.email,
+        // Consent status is operational metadata; the phone number is contact
+        // data and follows the same directory privacy as the People module.
+        phone: safe.phone,
+        prefs: (byPerson.get(p.id) ?? []).map((pref) => ({
+          channel: pref.channel,
+          category: pref.category,
+          optedIn: pref.optedIn,
+          source: pref.source,
+          updatedAt: pref.updatedAt,
+        })),
+      };
+    }),
   };
 }
 
@@ -832,6 +867,11 @@ export async function updateConsent(user: SessionUser, input: any, meta: { ip?: 
   }
   const person = await db.person.findFirst({ where: { id: personId, orgId: user.orgId, deletedAt: null } });
   if (!person) throw notFound("Person not found.");
+  // Consent is personal data. Only staff senders or someone with scoped edit
+  // rights over that person may change it — a comms reader cannot rewrite it.
+  if (!can(user, "comms.send") && !(await canEditPerson(user, personId))) {
+    throw forbidden("You cannot change communication consent for this person.");
+  }
   await db.communicationPreference.upsert({
     where: { personId_channel_category: { personId, channel, category: category || "operational" } },
     create: {

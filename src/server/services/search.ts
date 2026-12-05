@@ -1,6 +1,7 @@
 import { db } from "@/server/db";
 import { can, type SessionUser } from "@/server/permissions";
 import { visibleWhere } from "@/server/services/documents/access";
+import { buildViewerScope, serializePersonCore } from "@/server/services/people-serializer";
 
 /**
  * Universal search (⌘K records) — permission-scoped, tenant-scoped, cheap.
@@ -56,7 +57,13 @@ export async function globalSearch(user: SessionUser, rawQuery: string): Promise
               { email: { contains: q.toLowerCase() } },
             ],
           },
-          select: { id: true, firstName: true, lastName: true, preferredName: true, email: true, lifecycleStage: true },
+          select: {
+            id: true, firstName: true, lastName: true, preferredName: true,
+            email: true, lifecycleStage: true, phone: true, birthdate: true,
+            gender: true, status: true, membershipStatus: true, photoUrl: true,
+            firstVisitAt: true, lastActivityAt: true, directoryPrivacy: true,
+            householdLinks: { where: { endedAt: null }, select: { householdId: true } },
+          },
           take: PER_TYPE + 2,
           orderBy: { firstName: "asc" },
         })
@@ -135,14 +142,21 @@ export async function globalSearch(user: SessionUser, rawQuery: string): Promise
   ]);
 
   const hits: SearchHit[] = [];
+  // Search subtitles follow the same directory privacy as the People module —
+  // universal search and Shepherd's workspace search are not a back door.
+  const viewer = people.length ? await buildViewerScope(user) : null;
 
   for (const p of people) {
+    const safe = viewer ? serializePersonCore(viewer, {
+      ...p,
+      householdLinks: p.householdLinks.map((h) => ({ role: "member", household: { id: h.householdId, name: "" } })),
+    }) : null;
     hits.push({
       type: "person",
       id: p.id,
       personId: p.id,
       title: [p.firstName, p.lastName].filter(Boolean).join(" "),
-      subtitle: p.email ?? p.lifecycleStage,
+      subtitle: safe?.email ?? p.lifecycleStage,
       module: "people",
     });
   }

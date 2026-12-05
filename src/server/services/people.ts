@@ -3,6 +3,7 @@ import { audit, j } from "@/server/audit";
 import { emitEvent } from "@/server/services/api-platform";
 import { ApiError, badRequest, notFound, forbidden, conflict } from "@/server/http";
 import { can, type SessionUser } from "@/server/permissions";
+import { careVisibility } from "@/server/services/care";
 import {
   buildViewerScope,
   serializePersonCore,
@@ -172,6 +173,11 @@ export async function getPersonDetail(user: SessionUser, personId: string) {
   if (!person) throw notFound("Person not found.");
   const targetTier = tierForTarget(scope, { id: person.id, householdIds: person.householdLinks.map((l) => l.household.id) });
   const contactFull = targetTier === "staff" || targetTier === "finance" || targetTier === "self" || targetTier === "parent";
+  // Family safety fields (pickup rights, custody flags, children's dates of
+  // birth) follow the serializer's staff/self/parent rule — finance visibility
+  // of giving must never unlock them.
+  const familySensitive = targetTier === "staff" || targetTier === "self" || targetTier === "parent";
+  const staffNotes = targetTier === "staff";
 
   // guardians of this person (for children) — with display relationship type
   const guardianRels = await db.personRelationship.findMany({
@@ -191,8 +197,8 @@ export async function getPersonDetail(user: SessionUser, personId: string) {
         photoUrl: g.photoUrl,
         phone: contactFull ? g.phone : null,
         relationshipType: relationshipTypeOf(rel),
-        authorizedPickup: rel.authorizedPickup,
-        custodyRestricted: rel.custodyRestricted,
+        authorizedPickup: familySensitive ? rel.authorizedPickup : null,
+        custodyRestricted: familySensitive ? rel.custodyRestricted : null,
         isPrimary: idx === 0,
       };
     })
@@ -214,7 +220,7 @@ export async function getPersonDetail(user: SessionUser, personId: string) {
         personId: c.id,
         name: `${c.firstName} ${c.lastName}`,
         photoUrl: c.photoUrl,
-        birthdate: c.birthdate,
+        birthdate: familySensitive ? c.birthdate : null,
         relationshipType: relationshipTypeOf(rel),
         isPrimary: idx === 0,
       };
@@ -258,11 +264,16 @@ export async function getPersonDetail(user: SessionUser, personId: string) {
     givingTotal = agg._sum.amountCents;
   }
 
-  // care cases — permissioned by tier
+  // care cases — use the SAME visibility tiers as the Care module itself.
+  const careVis = careVisibility(user.roleKeys);
   const careVisible = canSeeCare(user);
   const careCases = careVisible
     ? await db.careCase.findMany({
-        where: { orgId: user.orgId, personId, ...(user.roleKeys.includes("owner") ? {} : { confidentialityTier: { in: ["staff", ...(user.roleKeys.includes("campus_admin") ? ["case_team"] : [])] } }) },
+        where: {
+          orgId: user.orgId, personId,
+          confidentialityTier: { in: careVis.tiers },
+          ...(careVis.safeguarding ? {} : { isSafeguarding: false }),
+        },
         orderBy: { openedAt: "desc" },
         take: 5,
         select: { id: true, type: true, stage: true, status: true, urgency: true, confidentialityTier: true, summary: true, openedAt: true },
@@ -308,7 +319,12 @@ export async function getPersonDetail(user: SessionUser, personId: string) {
     groups: person.groupMemberships.map((gm) => ({
       id: gm.group.id, name: gm.group.name, role: gm.role, meetingDay: gm.group.meetingDay, meetingTime: gm.group.meetingTime,
     })),
-    stageHistory: person.stageHistory.map((s) => ({ stage: s.stage, previousStage: s.previousStage, changedAt: s.changedAt, changedByName: s.changedByName, note: s.note })),
+    // Stage notes are staff annotations — never expose them to members,
+    // finance viewers, group leaders or AI tools reading this detail.
+    stageHistory: person.stageHistory.map((s) => ({
+      stage: s.stage, previousStage: s.previousStage, changedAt: s.changedAt,
+      changedByName: s.changedByName, note: staffNotes ? s.note : null,
+    })),
     tags: person.tags.map((t) => ({ id: t.tag.id, name: t.tag.name, color: t.tag.color })),
     attendance: attendance.map((a) => ({
       id: a.id, eventName: a.event.name, eventStartsAt: a.event.startsAt, kind: a.event.kind,
@@ -323,7 +339,8 @@ export function canSeeGiving(user: SessionUser): boolean {
   return user.permissions.some((p) => p === "*" || p === "giving.view" || p.startsWith("giving."));
 }
 export function canSeeCare(user: SessionUser): boolean {
-  return user.permissions.some((p) => p === "*" || p === "care.view" || p.startsWith("care."));
+  if (user.roleKeys.includes("owner") || user.permissions.includes("*")) return true;
+  return careVisibility(user.roleKeys).tiers.length > 0;
 }
 
 /**

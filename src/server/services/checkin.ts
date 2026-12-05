@@ -2,7 +2,7 @@ import { randomBytes } from "crypto";
 import { db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { badRequest, forbidden, notFound } from "@/server/http";
-import type { SessionUser } from "@/server/permissions";
+import { can, type SessionUser } from "@/server/permissions";
 
 /**
  * Check-in service (backend only) — the kiosk differentiator.
@@ -534,6 +534,10 @@ export async function kioskRoster(kiosk: KioskCtx) {
 // ─────────────────────────────── STAFF ENDPOINTS ──────────────────────────────
 
 export async function staffRoster(user: SessionUser, eventId: string) {
+  // Allergy notes, pickup codes and guardian phone numbers are sensitive child
+  // data. A plain checkin.view volunteer gets the room roster for door duty;
+  // only check-in managers / people editors see the sensitive block.
+  const sensitive = can(user, "checkin.manage") || can(user, "people.edit");
   const rows = await fetchActiveCheckins(user.orgId, eventId);
 
   const rels = rows.length
@@ -553,23 +557,23 @@ export async function staffRoster(user: SessionUser, eventId: string) {
 
   const byRoom = groupByRoom(rows).map((g) => ({
     room: g.room,
-    allergyCount: g.children.filter((c) => !!(c.allergies && c.allergies.trim())).length,
+    allergyCount: sensitive ? g.children.filter((c) => !!(c.allergies && c.allergies.trim())).length : null,
     children: g.children.map((c) => ({
       personId: c.personId,
       name: c.name,
       checkedInAt: c.checkedInAt,
-      pickupCode: c.pickupCode,
-      allergies: c.allergies,
-      guardians: rels
-        .filter((r) => r.toPersonId === c.personId)
-        .map((r) => {
-          const g = guardianMap.get(r.fromPersonId);
-          return {
-            name: nameOf(g) || r.fromPersonId,
-            phone: g?.phone ?? null,
-            authorizedPickup: r.authorizedPickup,
-          };
-        }),
+      pickupCode: sensitive ? c.pickupCode : null,
+      allergies: sensitive ? c.allergies : null,
+      guardians: sensitive
+        ? rels.filter((r) => r.toPersonId === c.personId).map((r) => {
+            const g = guardianMap.get(r.fromPersonId);
+            return {
+              name: nameOf(g) || r.fromPersonId,
+              phone: g?.phone ?? null,
+              authorizedPickup: r.authorizedPickup,
+            };
+          })
+        : [],
     })),
   }));
   return { byRoom };

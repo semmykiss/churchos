@@ -1554,8 +1554,18 @@ export async function exportInventoryCsv(user: SessionUser): Promise<Response> {
 
 export async function exportAuditCsv(user: SessionUser, id?: string): Promise<Response> {
   if (!can(user, "documents.audit")) throw forbidden('Requires "documents.audit" permission.');
+  // An audit export must never be a back door to a document the viewer cannot
+  // open. Scope by the same ACL ladder used for documentAudit().
+  let entityFilter: Record<string, unknown> = {};
+  if (id) {
+    const { doc } = await loadVisibleDocument(user, id);
+    entityFilter = { entityId: doc.id };
+  } else {
+    const visible = await db.document.findMany({ where: await visibleWhere(user, {}, [{ deletedAt: null }]), select: { id: true }, take: 5000 });
+    entityFilter = { entityId: { in: visible.map((d) => d.id) } };
+  }
   const rows = await db.auditLog.findMany({
-    where: { orgId: user.orgId, entityType: "document", ...(id ? { entityId: id } : {}) },
+    where: { orgId: user.orgId, entityType: "document", ...entityFilter },
     orderBy: { createdAt: "desc" },
     take: 5000,
   });
@@ -1582,7 +1592,11 @@ export async function listEligibleUsers(user: SessionUser) {
     .map((m) => ({
       membershipId: m.id,
       name: m.user?.name ?? "—",
-      roleNames: m.roleAssignments.map((ra) => ra.role.name),
+      // Role assignments are administration metadata — document viewers need
+      // the picker, not the org's role chart.
+      roleNames: can(user, "admin.view") || can(user, "documents.audit")
+        ? m.roleAssignments.map((ra) => ra.role.name)
+        : [],
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }

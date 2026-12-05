@@ -5,10 +5,10 @@ import ExcelJS from "exceljs";
 import sharp from "sharp";
 import { db } from "@/server/db";
 import { audit } from "@/server/audit";
-import { badRequest, notFound } from "@/server/http";
+import { badRequest, forbidden, notFound } from "@/server/http";
 import { checkRate } from "@/server/services/documents/rate-limit";
 import { emitEvent } from "@/server/services/api-platform";
-import type { SessionUser } from "@/server/permissions";
+import { can, type SessionUser } from "@/server/permissions";
 import type { Meta } from "./events";
 
 /**
@@ -354,14 +354,29 @@ export async function updateTicketType(
 
 /* ──────────────────────────── staff: registrations ──────────────────────────── */
 
+/**
+ * Seeing OTHER people's registrations/attendance is a staff capability. A plain
+ * events.view holder (every member) may only see their own booking — never the
+ * roster, QR tokens, contact details, payment references or staff notes.
+ */
+function canSeeEventRoster(user: SessionUser): boolean {
+  return can(user, "events.manage") || can(user, "checkin.manage");
+}
+
 export async function listRegistrations(
   user: SessionUser,
   eventId: string,
   q: { status?: string; search?: string }
 ) {
   await requireEvent(user.orgId, eventId);
+  const staff = canSeeEventRoster(user);
   const where: any = { orgId: user.orgId, eventId };
   if (q.status && q.status !== "all") where.status = q.status;
+  if (!staff) {
+    // Self-service: only this person's bookings, identified at query time so
+    // an ID or email in the request can never widen the result set.
+    where.personId = user.personId ?? "__none__";
+  }
   const rows = await db.eventRegistration.findMany({
     where,
     include: {
@@ -371,7 +386,17 @@ export async function listRegistrations(
     orderBy: { createdAt: "desc" },
     take: 500,
   });
-  let items = rows.map((r) => toRegistrationDTO(r, { withToken: true }));
+  let items = rows.map((r) => toRegistrationDTO(r, { withToken: staff }));
+  if (!staff) {
+    for (const item of items) {
+      item.guestEmail = null;
+      item.guestPhone = null;
+      item.paymentRef = null;
+      item.notes = null;
+      item.qrToken = undefined;
+      item.createdByName = null;
+    }
+  }
   if (q.search?.trim()) {
     const s = q.search.trim().toLowerCase();
     items = items.filter(
@@ -1005,6 +1030,7 @@ export async function doorCheckinsFor(orgId: string, eventId: string): Promise<D
 /** Staff listing of a single event's door check-ins (attendance). */
 export async function listDoorCheckins(user: SessionUser, eventId: string) {
   await requireEvent(user.orgId, eventId);
+  if (!canSeeEventRoster(user)) throw forbidden("Viewing the full check-in roster requires event or check-in management access.");
   return { items: await doorCheckinsFor(user.orgId, eventId) };
 }
 
@@ -1034,6 +1060,7 @@ function fmtExcelDateTime(d: Date, timeZone: string): string {
  * (QR / kiosk, members and guests) plus roster/manual attendance rows.
  */
 export async function exportAttendanceWorkbook(user: SessionUser, eventId: string) {
+  if (!canSeeEventRoster(user)) throw forbidden("Exporting attendance requires event or check-in management access.");
   const event = await requireEvent(user.orgId, eventId);
   const [campus, org, doorRows, records] = await Promise.all([
     db.campus.findFirst({ where: { id: event.campusId }, select: { name: true, city: true } }),

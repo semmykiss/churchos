@@ -1069,7 +1069,9 @@ export const AI_TOOLS: AiToolDef[] = [
     anyOf: ["comms.view"],
     module: "whatsapp",
     run: async (_args, ctx) => {
-      if (!assertPerm(ctx, ["comms.view"])) return deniedResult("getWhatsAppOverview");
+      // The channel module must be ON (filterToolsFor) and reading member
+      // conversations additionally requires directory access.
+      if (!can(ctx.user, "comms.view") || !can(ctx.user, "people.view")) return deniedResult("getWhatsAppOverview");
       const [convos, broadcasts] = await Promise.all([
         listWaConversations(ctx.user).catch(() => ({ items: [] as Record<string, unknown>[] })),
         listBroadcasts(ctx.user).catch(() => ({ items: [] as Record<string, unknown>[] })),
@@ -1526,9 +1528,12 @@ export const AI_TOOLS: AiToolDef[] = [
   {
     name: "searchWorkspace",
     label: "Workspace search",
-    description: "LIVE cross-module search for a person, group, event, meeting, document or gift by name. Each hit is individually permission-checked by the underlying search service.",
+    description: "LIVE cross-module search for a person, group, event, meeting, document or gift by name. Each hit is individually permission-checked and privacy-masked by the underlying search service.",
     argsSpec: '{ "query": "at least 2 characters" }',
+    anyOf: ["people.view", "groups.view", "events.view", "meetings.view", "documents.view", "giving.view.own"],
+    module: ["people", "groups", "events", "meetings", "documents", "giving"],
     run: async (args, ctx) => {
+      if (!assertPerm(ctx, ["people.view", "groups.view", "events.view", "meetings.view", "documents.view", "giving.view.own"])) return deniedResult("searchWorkspace");
       const q = String(args.query ?? "").trim();
       if (q.length < 2) throw badRequest("query must be at least 2 characters.");
       const hits = await globalSearch(ctx.user, q);

@@ -1,7 +1,8 @@
 import { db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { badRequest, conflict, forbidden, notFound } from "@/server/http";
-import type { SessionUser } from "@/server/permissions";
+import { can, type SessionUser } from "@/server/permissions";
+import { buildViewerScope, serializePersonSummary } from "@/server/services/people-serializer";
 
 /**
  * Groups service (backend only — no HTTP, no React).
@@ -226,18 +227,33 @@ export async function getGroupDetail(user: SessionUser, groupId: string) {
   const memberPeople = memberPersonIds.length
     ? await db.person.findMany({
         where: { id: { in: memberPersonIds }, orgId: user.orgId },
-        select: { id: true, firstName: true, lastName: true, email: true, phone: true },
+        select: {
+          id: true, firstName: true, lastName: true, preferredName: true,
+          email: true, phone: true, birthdate: true, gender: true,
+          status: true, lifecycleStage: true, membershipStatus: true,
+          allergies: true, notes: true, photoUrl: true, firstVisitAt: true,
+          lastActivityAt: true, directoryPrivacy: true,
+          householdLinks: { where: { endedAt: null }, select: { householdId: true } },
+        },
       })
     : [];
-  const peopleMap = new Map(memberPeople.map((p) => [p.id, p]));
+  // Contact details are masked by the SAME privacy serializer the People module
+  // uses — a groups.view holder cannot read another member's email/phone by
+  // opening a group instead of the directory.
+  const viewer = await buildViewerScope(user);
+  const peopleMap = new Map(memberPeople.map((p) => [p.id, {
+    ...p,
+    householdLinks: p.householdLinks.map((h) => ({ role: "member", household: { id: h.householdId, name: "" } })),
+  }]));
 
   const members = memberRows.map((m) => {
     const p = peopleMap.get(m.personId);
+    const safe = p ? serializePersonSummary(viewer, p) : null;
     return {
       personId: m.personId,
-      name: personName(p) ?? m.personId,
-      email: p?.email ?? null,
-      phone: p?.phone ?? null,
+      name: safe ? `${safe.firstName} ${safe.lastName}`.trim() : m.personId,
+      email: safe?.email ?? null,
+      phone: safe?.phone ?? null,
       role: m.role,
       status: m.status,
       joinedAt: m.joinedAt,
@@ -258,10 +274,12 @@ export async function getGroupDetail(user: SessionUser, groupId: string) {
     : [];
   const jrMap = new Map(jrPeople.map((p) => [p.id, personName(p)]));
 
+  const canManageGroup = can(user, "groups.manage");
   const joinRequests = joinRequestRows.map((r) => ({
     id: r.id,
     person: { id: r.personId, name: jrMap.get(r.personId) ?? r.personId },
-    message: r.message,
+    // Join messages are personal correspondence — leaders/managers only.
+    message: canManageGroup ? r.message : null,
     createdAt: r.createdAt,
   }));
 
@@ -301,9 +319,11 @@ export async function getGroupDetail(user: SessionUser, groupId: string) {
         ) / 100
       : 0;
 
-  // absentees: active members absent 3+ consecutive (most recent) meetings
+  // Absence streaks are attendance intelligence: staff, or a leader of THIS
+  // group, may see them. A regular group member only gets the aggregate rate.
+  const canSeeAbsentees = canManageGroup || viewer.ledGroupIds.has(group.id) || can(user, "groups.attendance");
   const absentees: { personId: string; name: string; weeksAbsent: number; lastSeen: Date | null }[] = [];
-  for (const m of members) {
+  for (const m of canSeeAbsentees ? members : []) {
     let streak = 0;
     let lastSeen: Date | null = null;
     for (const meeting of meetingsDesc) {

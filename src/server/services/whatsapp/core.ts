@@ -146,7 +146,13 @@ export async function disconnectAccount(user: SessionUser, id: string, meta: { i
 
 // ── contacts & conversations ─────────────────────────────────────────────────
 
+/** Reading a member's WhatsApp thread is directory access, not just a channel switch. */
+function assertCanReadWhatsapp(user: SessionUser) {
+  if (!can(user, "people.view")) throw forbidden('Requires "people.view" to read member conversations.');
+}
+
 export async function listContacts(user: SessionUser, search?: string) {
+  assertCanReadWhatsapp(user);
   const where: Record<string, unknown> = { orgId: user.orgId };
   if (search?.trim()) where.phoneNumber = { contains: search.trim() };
   const rows = await db.whatsAppContact.findMany({ where, orderBy: { lastInboundAt: "desc" }, take: 500 });
@@ -213,6 +219,7 @@ export async function listConversations(user: SessionUser) {
 }
 
 export async function listMessages(user: SessionUser, contactId: string) {
+  assertCanReadWhatsapp(user);
   const contact = await db.whatsAppContact.findFirst({ where: { id: contactId, orgId: user.orgId } });
   if (!contact) throw notFound("Contact not found.");
   const rows = await db.whatsAppMessage.findMany({
