@@ -91,8 +91,10 @@ export interface AuditItem {
   before?: unknown;
   after?: unknown;
   ip?: string | null;
+  integrity?: "chained" | "legacy";
 }
 export interface AuditPage { total: number; page?: number; pageSize?: number; items: AuditItem[] }
+interface AuditIntegrity { ok: boolean; checked: number; legacy: number; brokenAt?: string }
 
 function errMsg(err: unknown): string {
   return err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Something went wrong.";
@@ -1261,12 +1263,24 @@ export function AuditWorkspace() {
   const [openId, setOpenId] = useState<string | null>(null);
   const q = useApiQuery<AuditPage>(["admin", "audit", page, search, action],
     `/audit-log${qs({ page, search: search || undefined, action: action || undefined })}`, { placeholderData: (prev) => prev });
+  const integrityQ = useApiQuery<AuditIntegrity>(["admin", "audit", "integrity"], "/audit-log/integrity");
   const total = q.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / AUDIT_PAGE_SIZE));
   const items = (q.data?.items ?? []).filter((a) => (ACTION_GROUPS.find((g) => g.key === group)?.match ?? /.*/).test(a.action));
 
   return (
     <div className="space-y-4">
+      {integrityQ.data ? (
+        <div className={cn(
+          "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+          integrityQ.data.ok ? "border-success/20 bg-success-bg text-success" : "border-danger/20 bg-danger-bg text-danger",
+        )}>
+          <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
+          {integrityQ.data.ok
+            ? `Audit integrity verified · ${integrityQ.data.checked} chained entries${integrityQ.data.legacy ? ` · ${integrityQ.data.legacy} legacy` : ""}`
+            : `Audit integrity FAILED at entry ${integrityQ.data.brokenAt ?? "unknown"} — investigate immediately`}
+        </div>
+      ) : null}
       <Card className="gap-0 border-border bg-surface py-0">
         <CardContent className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Audit categories">

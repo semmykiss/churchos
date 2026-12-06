@@ -43,6 +43,8 @@ export interface LoginResult {
   error?: string;
   user?: SessionUser;
   sessionId?: string;
+  /** Password accepted but a second factor is required before a session. */
+  mfaRequired?: boolean;
 }
 
 export async function login(email: string, password: string, meta: { ip?: string; userAgent?: string }): Promise<LoginResult> {
@@ -70,6 +72,13 @@ export async function login(email: string, password: string, meta: { ip?: string
     return { ok: false, error: "Invalid email or password." };
   }
 
+  // Password accepted — but an enrolled second factor must be verified before
+  // any session is issued. The API layer creates a short-lived challenge token.
+  if (user.twoFactorEnabled) {
+    await writeLoginAudit(user.id, user.email, "auth.login_mfa_required", meta);
+    return { ok: true, mfaRequired: true };
+  }
+
   return issueSessionForUser(user, "pwd", "auth.login", meta);
 }
 
@@ -80,7 +89,7 @@ export async function login(email: string, password: string, meta: { ip?: string
  */
 export async function issueSessionForUser(
   user: { id: string; email: string; name: string | null; preferences?: string | null },
-  amr: "pwd" | "magic",
+  amr: "pwd" | "magic" | "totp",
   auditAction: string,
   meta: { ip?: string; userAgent?: string }
 ): Promise<LoginResult> {

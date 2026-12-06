@@ -34,8 +34,9 @@ import {
 } from "@/components/ui/dialog";
 import {
   AlertCircle, ArrowLeft, Building2, Check, ChevronDown, Eye, EyeOff, Link2,
-  Loader2, Mail, Search, Store, Wand2, X,
+  Loader2, Mail, Search, ShieldCheck, Store, Wand2, X,
 } from "lucide-react";
+import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 
 const DEMO_ACCOUNTS = [
   { email: "david@gracechapel.demo", role: "Owner / Lead Pastor — everything" },
@@ -48,7 +49,7 @@ const DEMO_PASSWORD = "grace2026";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const REMEMBER_KEY = "chms:remembered-email";
 
-type Mode = "signin" | "magic" | "forgot";
+type Mode = "signin" | "magic" | "forgot" | "totp";
 
 interface Branding {
   name: string;
@@ -86,11 +87,15 @@ export default function LoginScreen({
   onPartner,
   onSignup,
   initialNotice,
+  initialMfaChallenge,
+  onMfaChallengeConsumed,
 }: {
   onLogin: (user: SessionUser) => void;
   onPartner?: () => void;
   onSignup?: () => void;
   initialNotice?: string;
+  initialMfaChallenge?: string;
+  onMfaChallengeConsumed?: () => void;
 }) {
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState(DEMO_ACCOUNTS[0].email);
@@ -102,6 +107,10 @@ export default function LoginScreen({
   const [touched, setTouched] = useState(false);
   const [succeeded, setSucceeded] = useState(false);
   const [sentLink, setSentLink] = useState<{ message: string; devLink?: string } | null>(null);
+  const [challenge, setChallenge] = useState("");
+  const [totp, setTotp] = useState("");
+  const [recovery, setRecovery] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
   const [branding, setBranding] = useState<Branding | null>(null);
   const [demoOpen, setDemoOpen] = useState(false);
   const successTimer = useRef<number | null>(null);
@@ -138,6 +147,15 @@ export default function LoginScreen({
 
   useEffect(() => () => { if (successTimer.current) window.clearTimeout(successTimer.current); }, []);
 
+  // A magic link may have been accepted but still require a second factor.
+  useEffect(() => {
+    if (initialMfaChallenge) {
+      setChallenge(initialMfaChallenge);
+      setMode("totp");
+      onMfaChallengeConsumed?.();
+    }
+  }, [initialMfaChallenge, onMfaChallengeConsumed]);
+
   const emailError = touched && !EMAIL_RE.test(email) ? "Enter a valid email address." : null;
   const passwordError = mode === "signin" && touched && !password ? "Enter your password." : null;
   const formValid = EMAIL_RE.test(email) && (mode !== "signin" || password.length > 0);
@@ -162,8 +180,16 @@ export default function LoginScreen({
     setBusy(true);
     try {
       if (mode === "signin") {
-        const res = await api.post<{ user: SessionUser }>("/auth/login", { email, password });
-        finishLogin(res.user);
+        const res = await api.post<{ user?: SessionUser; mfaRequired?: boolean; challenge?: string }>("/auth/login", { email, password });
+        if (res.mfaRequired && res.challenge) {
+          setChallenge(res.challenge);
+          setTotp("");
+          setRecovery("");
+          setUseRecovery(false);
+          setMode("totp");
+          return;
+        }
+        if (res.user) finishLogin(res.user);
       } else {
         const path = mode === "magic" ? "/auth/magic-link" : "/auth/forgot-password";
         const res = await api.post<{ ok: boolean; message: string; devLink?: string }>(path, { email });
@@ -188,11 +214,37 @@ export default function LoginScreen({
     }
   }
 
+  async function submitTotp(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!challenge || (!useRecovery ? totp.length !== 6 : !recovery.trim())) return;
+    setBusy(true);
+    try {
+      const res = await api.post<{ user: SessionUser }>("/auth/2fa/verify", {
+        challenge,
+        ...(useRecovery ? { recoveryCode: recovery.trim() } : { code: totp }),
+      });
+      setChallenge("");
+      finishLogin(res.user);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status >= 500)) {
+        setError({ message: "The server could not verify your code. Please try again." });
+      } else if (err instanceof ApiError) {
+        setError({ message: err.message });
+      } else {
+        setError({ message: "Unable to verify your code." });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function switchMode(next: Mode) {
     setMode(next);
     setError(null);
     setSentLink(null);
     setTouched(false);
+    if (next !== "totp") setChallenge("");
   }
 
   return (
@@ -368,6 +420,43 @@ export default function LoginScreen({
                     className="mx-auto flex items-center gap-1.5 pt-1 text-[13px] font-medium text-ink-secondary transition-colors hover:text-primary"
                   >
                     <Mail className="h-3.5 w-3.5" aria-hidden /> Email me a one-time sign-in link
+                  </button>
+                </form>
+              </>
+            ) : mode === "totp" ? (
+              <>
+                <div className="mb-4 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-primary">
+                  <ShieldCheck className="h-4 w-4" aria-hidden /> Two-step verification
+                </div>
+                <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">Enter your verification code</h1>
+                <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
+                  Open your authenticator app and enter the current 6-digit code for {email}.
+                </p>
+                <form onSubmit={submitTotp} className="mt-8 space-y-5">
+                  {useRecovery ? (
+                    <Field id="recovery" label="Recovery code" error={error?.message ?? null}>
+                      <Input id="recovery" value={recovery} onChange={(e) => setRecovery(e.target.value)} placeholder="XXXX-XXXX-XXXX" autoComplete="off" spellCheck={false} className={`${FIELD_CLASS} font-mono uppercase`} />
+                    </Field>
+                  ) : (
+                    <Field id="totp" label="6-digit code" error={error?.message ?? null}>
+                      <InputOTP maxLength={6} value={totp} onChange={setTotp} aria-label="6-digit verification code">
+                        <InputOTPGroup>
+                          {[0, 1, 2, 3, 4, 5].map((i) => <InputOTPSlot key={i} index={i} />)}
+                        </InputOTPGroup>
+                      </InputOTP>
+                    </Field>
+                  )}
+                  {error && useRecovery ? <p className="text-xs text-danger" role="alert">{error.message}</p> : null}
+                  <Button type="submit" className="h-11 w-full rounded-md text-sm font-semibold" size="lg" loading={busy} disabled={useRecovery ? !recovery.trim() : totp.length !== 6}>
+                    Verify and sign in
+                  </Button>
+                  <button type="button" onClick={() => { setUseRecovery((v) => !v); setError(null); }}
+                    className="mx-auto block text-[13px] font-medium text-ink-secondary transition-colors hover:text-primary">
+                    {useRecovery ? "Use my authenticator code instead" : "Use a recovery code instead"}
+                  </button>
+                  <button type="button" onClick={() => switchMode("signin")}
+                    className="mx-auto flex items-center gap-1.5 text-[13px] text-ink-muted transition-colors hover:text-ink">
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Back to sign in
                   </button>
                 </form>
               </>

@@ -1,6 +1,7 @@
 import { db } from "@/server/db";
 import { can, type SessionUser } from "@/server/permissions";
 import { ApiError, badRequest, forbidden, notFound } from "@/server/http";
+import { rateLimitStatus } from "@/server/services/rate-limit-db";
 import { aiSettingsFor, buildPersonaPrompt, buildToolSelectionPrompt } from "@/server/services/ai/persona";
 import { filterToolsFor, toolCatalogLines, executeTool, suggestedPromptsFor, toolInfosFor, stripToolMarkers } from "@/server/services/ai/tools";
 import { classifyCrisis, escalateCrisis } from "@/server/services/ai/crisis";
@@ -43,30 +44,15 @@ function isSmallTalk(text: string): boolean {
 export const LLM_UNAVAILABLE_FALLBACK =
   "I'm sorry — I couldn't reach my reasoning service just now. Please try again in a moment.";
 
-// ── per-user rate limiting (in-memory; resets on server restart) ────────────
+// ── per-user rate limiting (shared DB counters, not per-process memory) ─────
 // 20 turns per rolling 5 minutes per user — generous for real use, enough to
 // stop a runaway loop (or a curious admin scripting the endpoint) from
 // burning LLM tokens.
 const RATE_LIMIT_MAX_TURNS = 20;
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
-const turnTimestamps = new Map<string, number[]>();
 
-export function checkAiRateLimit(userId: string): { ok: boolean; retryAfterSeconds?: number } {
-  const now = Date.now();
-  const stamps = (turnTimestamps.get(userId) ?? []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
-  if (stamps.length >= RATE_LIMIT_MAX_TURNS) {
-    const oldest = stamps[0] ?? now;
-    return { ok: false, retryAfterSeconds: Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000)) };
-  }
-  stamps.push(now);
-  turnTimestamps.set(userId, stamps);
-  if (turnTimestamps.size > 5000) {
-    // opportunistic sweep so the map cannot grow unbounded
-    for (const [uid, list] of turnTimestamps) {
-      if (list.every((t) => now - t >= RATE_LIMIT_WINDOW_MS)) turnTimestamps.delete(uid);
-    }
-  }
-  return { ok: true };
+export function checkAiRateLimit(userId: string): Promise<{ ok: boolean; retryAfterSeconds?: number }> {
+  return rateLimitStatus(`ai-turn:${userId}`, RATE_LIMIT_MAX_TURNS, RATE_LIMIT_WINDOW_MS);
 }
 
 export interface StreamEvent {
@@ -245,7 +231,7 @@ function screenNote(context?: AiTurnContext): string | null {
 }
 
 export async function runTurn({ user, conversationId, content, context, ip, userAgent, emit }: TurnInput): Promise<void> {
-  const rl = checkAiRateLimit(user.userId);
+  const rl = await checkAiRateLimit(user.userId);
   if (!rl.ok) {
     throw new ApiError(
       429,

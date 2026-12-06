@@ -71,6 +71,7 @@ function Inner() {
   const [connectSlug, setConnectSlug] = useState<string | null>(null);
   const [magicBusy, setMagicBusy] = useState(false);
   const [magicError, setMagicError] = useState<string | null>(null);
+  const [mfaChallenge, setMfaChallenge] = useState<string | null>(null);
   const magicGuard = useRef(false);
 
   const readConnectHash = () => {
@@ -104,8 +105,12 @@ function Inner() {
       magicGuard.current = true;
       setMagicBusy(true);
       api
-        .post<{ user: SessionUser }>("/auth/magic-verify", { token: magic })
-        .then((res) => afterLogin(res.user))
+        .post<{ user?: SessionUser; mfaRequired?: boolean; challenge?: string }>("/auth/magic-verify", { token: magic })
+        .then((res) => {
+          if (res.mfaRequired && res.challenge) setMfaChallenge(res.challenge);
+          else if (res.user) afterLogin(res.user);
+          else setMagicError("This sign-in link is invalid, already used, or expired. Request a fresh one below.");
+        })
         .catch(() => setMagicError("This sign-in link is invalid, already used, or expired. Request a fresh one below."))
         .finally(() => setMagicBusy(false));
     }
@@ -199,6 +204,8 @@ function Inner() {
         onPartner={() => setView("partner")}
         onSignup={() => setView("signup")}
         initialNotice={magicError ?? undefined}
+        initialMfaChallenge={mfaChallenge ?? undefined}
+        onMfaChallengeConsumed={() => setMfaChallenge(null)}
       />
     );
   }

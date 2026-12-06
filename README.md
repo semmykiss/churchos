@@ -56,6 +56,25 @@ Tenant: **Grace Chapel** (local build).
 Each role demonstrates the server-enforced permission model — sign in as each
 one and compare the navigation.
 
+### Security features
+
+- **Optional two-step verification** — open **My profile** from the account menu
+  → *Two-step verification*. Enrollment produces an authenticator secret and
+  eight one-time recovery codes; codes are shown once and stored hashed. Once
+  enabled, both password and magic-link sign-in require a 6-digit code (the
+  recovery code is a fallback).
+- **Tamper-evident audit trail** — Administration → Audit trail verifies a
+  SHA-256 hash chain over newer entries and shows its status; older entries are
+  listed as legacy.
+- **Shared rate limits** — sign-in, signup, public forms, AI turns, uploads and
+  other abuse-sensitive endpoints use DB-backed counters, so throttles survive
+  restarts and apply across server instances.
+- **Migration baseline** — `prisma/migrations` contains the initial schema. For
+  an existing database created with `db push`, mark it applied once with
+  `npx prisma migrate resolve --applied 20261206000000_baseline` before using
+  `migrate deploy`. The production Postgres equivalent is
+  `prisma/postgres-baseline.sql`.
+
 ### Partner Console (SaaS vendor layer)
 
 Sign in from the main login screen → **"Partner Portal — manage churches &

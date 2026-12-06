@@ -1,6 +1,7 @@
 import { randomBytes } from "crypto";
 import { db } from "@/server/db";
 import { badRequest, notFound } from "@/server/http";
+import { rateLimitedDb } from "@/server/services/rate-limit-db";
 import { audit } from "@/server/audit";
 import type { SessionUser } from "@/server/permissions";
 import { normalizeToE164 } from "@/lib/phone";
@@ -287,34 +288,14 @@ export async function publicGetForm(slug: string) {
   };
 }
 
-/** Per-IP in-memory rate limit for public submissions. */
-const submitLog = new Map<string, number[]>();
-const RATE_MAP_MAX = 5000;
-
-/** Bound the limiter map — unbounded keys are a memory-DoS vector. On insert,
- *  prune the oldest ~1000 entries (Map preserves insertion order). */
-function boundSubmitLog(): void {
-  if (submitLog.size <= RATE_MAP_MAX) return;
-  let n = 1000;
-  for (const key of submitLog.keys()) {
-    if (n-- <= 0) break;
-    submitLog.delete(key);
-  }
-}
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const windowMs = 10 * 60 * 1000;
-  const hits = (submitLog.get(ip) ?? []).filter((t) => now - t < windowMs);
-  hits.push(now);
-  submitLog.set(ip, hits);
-  boundSubmitLog();
-  return hits.length > 8; // 8 submissions / 10 min / IP
+/** Shared, DB-backed per-IP throttle for public form submissions. */
+async function rateLimited(ip: string): Promise<boolean> {
+  return rateLimitedDb(`public-form:${ip}`, 8, 10 * 60 * 1000);
 }
 
 export async function publicSubmitForm(slug: string, payload: PublicFormPayload, m: { ip?: string; userAgent?: string }) {
   const ip = m.ip ?? "unknown";
-  if (rateLimited(ip)) throw badRequest("Too many submissions from this device. Please try again later.");
+  if (await rateLimited(ip)) throw badRequest("Too many submissions from this device. Please try again later.");
 
   const form = await db.publicForm.findUnique({ where: { slug: slug.toLowerCase() } });
   if (!form || !form.enabled) throw notFound("This form is not available.");

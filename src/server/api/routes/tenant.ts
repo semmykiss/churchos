@@ -137,7 +137,7 @@ export function registerTenantRoutes() {
     pattern: "tenants/create",
     isPublic: true,
     handler: async (ctx) => {
-      checkSignupRateLimit(ctx.ip); // aggressive rate limit — abuse target
+      await checkSignupRateLimit(ctx.ip); // aggressive rate limit — abuse target
       const owner = optObj(ctx.body?.owner);
       const result = await createTenantFromSignup(
         {

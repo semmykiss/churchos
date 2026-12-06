@@ -5,6 +5,7 @@ import { db } from "@/server/db";
 import { ROLE_TEMPLATES, SYSTEM_ROLES, serializeAccessMatrix } from "@/server/permissions";
 import { hashPassword, sha256 } from "@/server/auth";
 import { ApiError, badRequest, conflict, notFound } from "@/server/http";
+import { checkRateDb } from "@/server/services/rate-limit-db";
 import {
   reserveSubdomainInTx, subdomainAvailable, validateSubdomain,
 } from "@/server/services/tenant/subdomain";
@@ -735,31 +736,10 @@ export async function tenantDeletePreview(id: string): Promise<TenantDeletePrevi
 
 const DELETE_RATE_MAX = 3;
 const DELETE_RATE_WINDOW_MS = 10 * 60 * 1000;
-const deleteAttempts = new Map<string, number[]>();
 
-/** In-memory burst guard: max 3 validated deletion attempts per partner+IP per 10 min. */
-const RATE_MAP_MAX = 5000;
-
-/** Bound a limiter map — unbounded keys are a memory-DoS vector. On insert,
- *  prune the oldest ~1000 entries (Map preserves insertion order). */
-function boundRateMap(map: Map<string, number[]>): void {
-  if (map.size <= RATE_MAP_MAX) return;
-  let n = 1000;
-  for (const key of map.keys()) {
-    if (n-- <= 0) break;
-    map.delete(key);
-  }
-}
-
-function checkDeleteRateLimit(key: string): void {
-  const now = Date.now();
-  const hits = (deleteAttempts.get(key) ?? []).filter((t) => now - t < DELETE_RATE_WINDOW_MS);
-  if (hits.length >= DELETE_RATE_MAX) {
-    throw new ApiError(429, "rate_limited", "Too many tenant deletions. Try again later.");
-  }
-  hits.push(now);
-  deleteAttempts.set(key, hits);
-  boundRateMap(deleteAttempts);
+/** Shared burst guard: max 3 validated deletion attempts per partner+IP per 10 min. */
+async function checkDeleteRateLimit(key: string): Promise<void> {
+  await checkRateDb(`tenant-delete:${key}`, DELETE_RATE_MAX, DELETE_RATE_WINDOW_MS);
 }
 
 /**
@@ -792,7 +772,7 @@ export async function softDeleteTenant(
   if (confirmSlug !== org.slug) throw badRequest("Slug confirmation does not match.");
 
   // Counted only after validation — honest typo retries don't burn the budget.
-  checkDeleteRateLimit(rateKey);
+  await checkDeleteRateLimit(rateKey);
 
   const now = new Date();
   const recoverUntil = new Date(now.getTime() + 30 * 24 * 3600 * 1000);

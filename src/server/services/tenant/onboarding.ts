@@ -8,6 +8,7 @@ import { ROLE_TEMPLATES, SYSTEM_ROLES, serializeAccessMatrix } from "@/server/pe
 import { audit } from "@/server/audit";
 import { badRequest, conflict, forbidden, notFound } from "@/server/http";
 import { encryptField, maskSensitive, decryptField } from "@/server/services/tenant/crypto";
+import { rateLimitedDb } from "@/server/services/rate-limit-db";
 import { firstAvailableSubdomain, reserveSubdomainInTx, slugifySubdomain, subdomainAvailable, tenantUrl, validateSubdomain } from "@/server/services/tenant/subdomain";
 import { DPA_VERSION } from "@/lib/nigeria";
 import { provisionDefaults } from "./defaults";
@@ -170,31 +171,11 @@ function validateInput(input: SignupInput): void {
   }
 }
 
-// ── rate limiting (in-memory sliding window — CAPTCHA/Turnstile in production) ──
+// ── rate limiting (shared DB counters — survives restarts / multi-instance) ──
 
-const buckets = new Map<string, number[]>();
-const RATE_MAP_MAX = 5000;
-
-/** Bound the limiter map — unbounded keys are a memory-DoS vector. On insert,
- *  prune the oldest ~1000 entries (Map preserves insertion order). */
-function boundBuckets(): void {
-  if (buckets.size <= RATE_MAP_MAX) return;
-  let n = 1000;
-  for (const key of buckets.keys()) {
-    if (n-- <= 0) break;
-    buckets.delete(key);
-  }
-}
-
-export function checkSignupRateLimit(ip: string | null | undefined): void {
-  const key = ip ?? "unknown";
-  const now = Date.now();
-  const window = 60 * 60 * 1000;
-  const hits = (buckets.get(key) ?? []).filter((t) => now - t < window);
-  if (hits.length >= 5) throw forbidden("Too many signup attempts from this network. Please try again in an hour.");
-  hits.push(now);
-  buckets.set(key, hits);
-  boundBuckets();
+export async function checkSignupRateLimit(ip: string | null | undefined): Promise<void> {
+  const hit = await rateLimitedDb(`signup:${ip ?? "unknown"}`, 5, 60 * 60 * 1000);
+  if (hit) throw forbidden("Too many signup attempts from this network. Please try again in an hour.");
 }
 
 // ── private document storage (never publicly readable — spec §6) ─────────────

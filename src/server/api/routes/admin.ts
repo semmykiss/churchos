@@ -42,6 +42,12 @@ export function registerAdminRoutes() {
       }),
   });
 
+  // Tamper-evidence check over the tenant's hash-chained audit trail.
+  route({
+    method: "GET", pattern: "audit-log/integrity", permission: "audit.view",
+    handler: async (ctx) => admin.auditIntegrity(ctx.user!),
+  });
+
   route({
     method: "GET", pattern: "admin/settings", permission: "admin.view",
     handler: async (ctx) => admin.getSettings(ctx.user!),

@@ -9,6 +9,9 @@ import {
 } from "@/server/http";
 import { audit } from "@/server/audit";
 import { optStr } from "@/server/api/body";
+import { rateLimitedDb } from "@/server/services/rate-limit-db";
+import { decryptField } from "@/server/services/tenant/crypto";
+import { verifyTotp, hashRecoveryCode } from "@/server/services/totp";
 import { randomBytes } from "crypto";
 
 /**
@@ -37,46 +40,29 @@ function sessionCookie(sessionId: string, req: Request): string {
   return authCookieHeader(SESSION_COOKIE, sessionId, SESSION_COOKIE_MAX_AGE, isSecureRequest(req));
 }
 
-/** Tiny in-memory rate limiter for the public token-request endpoints. */
-const attemptLog = new Map<string, number[]>();
-const RATE_MAP_MAX = 5000;
-
-/** Bound the limiter map — unbounded keys are a memory-DoS vector. On insert,
- *  prune the oldest ~1000 entries (Map preserves insertion order). */
-function boundAttemptLog(): void {
-  if (attemptLog.size <= RATE_MAP_MAX) return;
-  let n = 1000;
-  for (const key of attemptLog.keys()) {
-    if (n-- <= 0) break;
-    attemptLog.delete(key);
-  }
+/** Shared, DB-backed throttle for public auth endpoints (survives restarts). */
+function rateLimited(key: string, max = 5, windowMs = 15 * 60 * 1000): Promise<boolean> {
+  return rateLimitedDb(key, max, windowMs);
 }
 
-function rateLimited(key: string, max = 5, windowMs = 15 * 60 * 1000): boolean {
-  const now = Date.now();
-  const hits = (attemptLog.get(key) ?? []).filter((t) => now - t < windowMs);
-  hits.push(now);
-  attemptLog.set(key, hits);
-  boundAttemptLog();
-  return hits.length > max;
-}
+type TokenPurpose = "magic_login" | "password_reset" | "mfa_challenge";
 
 /** Create a single-use token for a user; returns the raw token. */
-export async function createAuthToken(userId: string, purpose: "magic_login" | "password_reset"): Promise<string> {
+export async function createAuthToken(userId: string, purpose: TokenPurpose, ttlMs = TOKEN_TTL_MS): Promise<string> {
   const token = randomBytes(32).toString("hex");
   await db.authToken.create({
     data: {
       userId,
       purpose,
       tokenHash: sha256(token),
-      expiresAt: new Date(Date.now() + TOKEN_TTL_MS),
+      expiresAt: new Date(Date.now() + ttlMs),
     },
   });
   return token;
 }
 
 /** Consume a valid token of the given purpose → owning user, else null. */
-async function consumeAuthToken(token: string, purpose: "magic_login" | "password_reset") {
+async function consumeAuthToken(token: string, purpose: TokenPurpose) {
   if (!token || token.length > 128) return null;
   const record = await db.authToken.findFirst({
     where: { tokenHash: sha256(token), purpose, usedAt: null, expiresAt: { gt: new Date() } },
@@ -107,10 +93,18 @@ export function registerAuthRoutes() {
       if (!email || !password) throw badRequest("Email and password are required.");
       // Per-account lockout alone cannot stop credential stuffing across many
       // accounts — throttle by source IP too.
-      if (rateLimited(`login|${ctx.ip ?? "unknown"}`, 30, 5 * 60 * 1000)) {
+      if (await rateLimited(`login|${ctx.ip ?? "unknown"}`, 30, 5 * 60 * 1000)) {
         return jsonOk({ error: "rate_limited", message: "Too many sign-in attempts from this address. Try again in a few minutes." }, { status: 429 });
       }
       const result = await login(email, password, { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined });
+      if (result.mfaRequired) {
+        // Password verified, second factor outstanding. A short-lived, hashed,
+        // single-use challenge is the ONLY thing returned — no session, no user.
+        const user = await db.user.findUnique({ where: { email: email.trim().toLowerCase() }, select: { id: true } });
+        if (!user) return jsonOk({ error: "invalid_credentials", message: "Invalid email or password." }, { status: 401 });
+        const challenge = await createAuthToken(user.id, "mfa_challenge", 5 * 60 * 1000);
+        return jsonOk({ mfaRequired: true, challenge });
+      }
       if (!result.ok || !result.sessionId) {
         return jsonOk({ error: "invalid_credentials", message: result.error }, { status: 401 });
       }
@@ -126,7 +120,7 @@ export function registerAuthRoutes() {
     handler: async (ctx) => {
       const email = String(ctx.body?.email ?? "").trim().toLowerCase();
       if (!email) throw badRequest("Email is required.");
-      if (rateLimited(`magic|${ctx.ip ?? "unknown"}|${email}`)) {
+      if (await rateLimited(`magic|${ctx.ip ?? "unknown"}|${email}`)) {
         return jsonOk({ ok: true, message: "If that email has access, a sign-in link is on its way." });
       }
       // Bootstrap first so a fresh hosted deployment can sign in by magic link.
@@ -159,7 +153,52 @@ export function registerAuthRoutes() {
       const token = String(ctx.body?.token ?? "");
       const user = await consumeAuthToken(token, "magic_login");
       if (!user) return jsonOk({ error: "invalid_token", message: "This sign-in link is invalid, already used, or expired." }, { status: 400 });
+      // A magic link proves email possession only — never bypass 2FA.
+      if (user.twoFactorEnabled) {
+        const challenge = await createAuthToken(user.id, "mfa_challenge", 5 * 60 * 1000);
+        return jsonOk({ mfaRequired: true, challenge });
+      }
       const result = await issueSessionForUser(user, "magic", "auth.login_magic", {
+        ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined,
+      });
+      if (!result.ok || !result.sessionId) {
+        return jsonOk({ error: "signin_blocked", message: result.error }, { status: 401 });
+      }
+      return jsonWithCookies({ user: result.user }, [sessionCookie(result.sessionId, ctx.req)]);
+    },
+  });
+
+  // ── Second-factor verification ────────────────────────────────────────────
+  route({
+    method: "POST",
+    pattern: "auth/2fa/verify",
+    isPublic: true,
+    handler: async (ctx) => {
+      const challenge = String(ctx.body?.challenge ?? "");
+      const code = String(ctx.body?.code ?? "");
+      const recovery = String(ctx.body?.recoveryCode ?? "");
+      if (!challenge || (!code && !recovery)) throw badRequest("A challenge and a code are required.");
+      if (await rateLimited(`2fa|${ctx.ip ?? "unknown"}`, 8, 5 * 60 * 1000)) {
+        return jsonOk({ error: "rate_limited", message: "Too many code attempts. Try again in a few minutes." }, { status: 429 });
+      }
+      const user = await consumeAuthToken(challenge, "mfa_challenge");
+      if (!user) return jsonOk({ error: "invalid_token", message: "This verification challenge is invalid or expired." }, { status: 400 });
+
+      let verified = false;
+      const secret = decryptField(user.twoFactorSecretEnc ?? null);
+      if (secret && code && verifyTotp(secret, code)) verified = true;
+      if (!verified && recovery) {
+        const hashes = (() => { try { return JSON.parse(user.twoFactorRecoveryHashes ?? "[]") as string[]; } catch { return [] as string[]; } })();
+        const idx = hashes.indexOf(hashRecoveryCode(recovery));
+        if (idx >= 0) {
+          hashes.splice(idx, 1); // single use
+          await db.user.update({ where: { id: user.id }, data: { twoFactorRecoveryHashes: JSON.stringify(hashes) } });
+          verified = true;
+        }
+      }
+      if (!verified) return jsonOk({ error: "invalid_code", message: "That code is incorrect. Check your authenticator or use a recovery code." }, { status: 400 });
+
+      const result = await issueSessionForUser(user, "totp", "auth.login_2fa", {
         ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined,
       });
       if (!result.ok || !result.sessionId) {
@@ -177,7 +216,7 @@ export function registerAuthRoutes() {
     handler: async (ctx) => {
       const email = String(ctx.body?.email ?? "").trim().toLowerCase();
       if (!email) throw badRequest("Email is required.");
-      if (rateLimited(`reset|${ctx.ip ?? "unknown"}|${email}`)) {
+      if (await rateLimited(`reset|${ctx.ip ?? "unknown"}|${email}`)) {
         return jsonOk({ ok: true, message: "If that email has access, a reset link is on its way." });
       }
       if (!DEV_LINKS) {

@@ -115,6 +115,11 @@ model User {
   createdAt     DateTime  @default(now())
   /// JSON blob of UI preferences (e.g. {"theme":"midnight"}) — synced from the client.
   preferences   String?
+  /// Optional TOTP second factor. Secret is encrypted at rest via tenant/crypto.
+  twoFactorEnabled    Boolean  @default(false)
+  twoFactorSecretEnc  String?
+  /// SHA-256 hashes of unused one-time recovery codes (JSON array of strings).
+  twoFactorRecoveryHashes String?
 
   memberships Membership[]
   sessions    Session[]
@@ -1129,9 +1134,23 @@ model AuditLog {
   requestId         String?
   actorPartnerUserId String? // partner-console attribution (6f) — null for church actions
   actorSessionId     String? // partner session id at action time — null for church actions
+  // Tamper-evidence: SHA-256 hash chain over each entry and its predecessor.
+  prevHash          String?
+  hash              String?
   createdAt         DateTime @default(now())
 
   @@index([orgId, createdAt])
+}
+
+/// Shared, distributed rate-limit counters. Replaces per-process in-memory
+/// Maps so throttles hold across restarts and multiple serverless instances.
+model RateLimitHit {
+  id        String   @id @default(cuid())
+  key       String
+  createdAt DateTime @default(now())
+
+  @@index([key, createdAt])
+  @@index([createdAt])
 }
 
 model ImportJob {

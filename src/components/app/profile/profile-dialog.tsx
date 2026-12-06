@@ -26,7 +26,7 @@ import { Separator } from "@/components/ui/separator";
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { Camera, KeyRound, Loader2, Save } from "lucide-react";
+import { Camera, KeyRound, Loader2, Save, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -77,6 +77,48 @@ export default function ProfileDialog({ open, onClose, user }: { open: boolean; 
 
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
+
+  const mfaQ = useApiQuery<{ enabled: boolean; pending: boolean; recoveryCodesLeft: number }>(
+    ["me", "2fa"], "/users/me/2fa", { enabled: open },
+  );
+  const [mfaSetup, setMfaSetup] = useState<{ secret: string; otpauth: string; recoveryCodes: string[] } | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaPassword, setMfaPassword] = useState("");
+  const [savingMfa, setSavingMfa] = useState(false);
+
+  async function setupMfa() {
+    setSavingMfa(true);
+    try {
+      const res = await api.post<{ secret: string; otpauth: string; recoveryCodes: string[] }>("/users/me/2fa/setup", {});
+      setMfaSetup(res);
+      setMfaCode("");
+      await queryClient.invalidateQueries({ queryKey: ["me", "2fa"] });
+    } catch (err) { toast.error(err instanceof ApiError ? err.message : "Could not start two-step verification."); }
+    finally { setSavingMfa(false); }
+  }
+
+  async function enableMfa() {
+    setSavingMfa(true);
+    try {
+      await api.post("/users/me/2fa/enable", { code: mfaCode });
+      toast.success("Two-step verification is on.");
+      setMfaSetup(null);
+      setMfaCode("");
+      await queryClient.invalidateQueries({ queryKey: ["me", "2fa"] });
+    } catch (err) { toast.error(err instanceof ApiError ? err.message : "Could not verify the code."); }
+    finally { setSavingMfa(false); }
+  }
+
+  async function disableMfa() {
+    setSavingMfa(true);
+    try {
+      await api.post("/users/me/2fa/disable", { password: mfaPassword, code: mfaCode });
+      toast.success("Two-step verification is off.");
+      setMfaCode(""); setMfaPassword("");
+      await queryClient.invalidateQueries({ queryKey: ["me", "2fa"] });
+    } catch (err) { toast.error(err instanceof ApiError ? err.message : "Could not turn off two-step verification."); }
+    finally { setSavingMfa(false); }
+  }
 
   // Hydrate the editable fields from the fetched profile exactly once per open.
   if (open && me && !hydrated) {
@@ -303,6 +345,60 @@ export default function ProfileDialog({ open, onClose, user }: { open: boolean; 
                 </Button>
               </div>
             </form>
+
+            <Separator />
+
+            {/* ── optional second factor ────────────────────────────────────── */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <p className="flex items-center gap-2 text-sm font-semibold">
+                  <ShieldCheck className="h-4 w-4" aria-hidden /> Two-step verification
+                </p>
+                <Badge variant="outline">{mfaQ.data?.enabled ? "On" : mfaQ.data?.pending ? "Setup pending" : "Off"}</Badge>
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                Add a 6-digit authenticator code after your password. Recommended for owners and finance roles.
+              </p>
+
+              {mfaSetup ? (
+                <div className="space-y-3 rounded-lg border p-3">
+                  <p className="text-xs font-medium">1. Add this key to your authenticator app</p>
+                  <code className="block break-all rounded bg-muted p-2 font-mono text-[11px]">{mfaSetup.secret}</code>
+                  <p className="text-[11px] text-muted-foreground">Or paste this URI: <span className="break-all">{mfaSetup.otpauth}</span></p>
+                  <p className="text-xs font-medium">2. Save these recovery codes (shown once)</p>
+                  <div className="grid grid-cols-2 gap-1 rounded bg-muted p-2 font-mono text-[11px]">
+                    {mfaSetup.recoveryCodes.map((c) => <span key={c}>{c}</span>)}
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="mfa-enable-code">3. Enter a 6-digit code to confirm</Label>
+                    <Input id="mfa-enable-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))} placeholder="000000" autoComplete="one-time-code" />
+                  </div>
+                  <Button size="sm" onClick={enableMfa} disabled={savingMfa || mfaCode.length !== 6}>
+                    {savingMfa ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden /> : null} Turn on
+                  </Button>
+                </div>
+              ) : mfaQ.data?.enabled ? (
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="min-w-32 flex-1 space-y-1.5">
+                    <Label htmlFor="mfa-disable-code">Current 6-digit code</Label>
+                    <Input id="mfa-disable-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, ""))} placeholder="000000" autoComplete="one-time-code" />
+                  </div>
+                  <div className="min-w-32 flex-1 space-y-1.5">
+                    <Label htmlFor="mfa-disable-pwd">Password</Label>
+                    <Input id="mfa-disable-pwd" type="password" value={mfaPassword} onChange={(e) => setMfaPassword(e.target.value)} autoComplete="current-password" />
+                  </div>
+                  <Button size="sm" variant="outline" onClick={disableMfa} disabled={savingMfa || mfaCode.length !== 6 || !mfaPassword}>Turn off</Button>
+                  <span className="text-[11px] text-muted-foreground">{mfaQ.data.recoveryCodesLeft} recovery codes left</span>
+                </div>
+              ) : (
+                <Button size="sm" variant="outline" onClick={setupMfa} disabled={savingMfa}>
+                  {savingMfa ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden /> : <ShieldCheck className="mr-1.5 h-3.5 w-3.5" aria-hidden />}
+                  Set up two-step verification
+                </Button>
+              )}
+            </div>
 
             <Separator />
             <p className={cn("text-[11px] text-muted-foreground")}>

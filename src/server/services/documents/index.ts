@@ -728,7 +728,7 @@ export async function createFromUpload(
   meta: Meta
 ): Promise<DocumentDTO> {
   if (!can(user, "documents.create")) throw forbidden('Requires "documents.create" permission.');
-  checkRate(`upload:${user.membershipId}`, 30, 60_000);
+  await checkRate(`upload:${user.membershipId}`, 30, 60_000);
 
   const accessLevel = metaInput.accessLevel;
   assertCanSetAccessLevel(user, accessLevel);
@@ -860,7 +860,7 @@ export async function addVersionFromUpload(
   const { doc, rights } = await loadVisibleDocument(user, documentId);
   if (!rights.canEdit) throw forbidden("You cannot edit this document.");
   assertNotLocked(doc, user, "upload a new version");
-  checkRate(`upload:${user.membershipId}`, 30, 60_000);
+  await checkRate(`upload:${user.membershipId}`, 30, 60_000);
 
   const { scanStatus } = await validateUpload(user, file);
   await assertStorageQuota(user.orgId, file.buffer.length);
@@ -1290,7 +1290,7 @@ export async function revokeShareLink(user: SessionUser, id: string, linkId: str
 
 /** PUBLIC — no session. Validates password/expiry/downloads, returns a signed file URL. */
 export async function redeemShareLink(token: string, password: string | undefined, ip: string | null, userAgent: string | null) {
-  checkRate(`share-redeem:${ip ?? "unknown"}`, 20, 60_000);
+  await checkRate(`share-redeem:${ip ?? "unknown"}`, 20, 60_000);
   const link = await db.shareLink.findUnique({ where: { token }, include: { document: true } });
   if (!link || link.revokedAt || link.document.deletedAt) throw notFound("This share link is no longer valid.");
   if (link.expiresAt && link.expiresAt.getTime() < Date.now()) throw new ApiError(410, "link_expired", "This share link has expired.");
@@ -1346,7 +1346,7 @@ export async function serveVersion(
     }
   } else {
     if (!user) throw new ApiError(401, "unauthorized", "Sign in required.");
-    checkRate(`dl:${user.membershipId}`, 60, 60_000);
+    await checkRate(`dl:${user.membershipId}`, 60, 60_000);
     const rights = docRights(user, doc, await db.documentAcl.findMany({ where: { documentId: doc.id } }));
     if (rights.denied) throw notFound("File not found.");
     if (!rights.canDownload && !can(user, "documents.delete")) {

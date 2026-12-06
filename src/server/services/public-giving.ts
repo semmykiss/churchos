@@ -97,7 +97,7 @@ export async function submitPublicGift(
   input: PublicGiftInput,
   meta: { ip?: string; userAgent?: string },
 ) {
-  checkRate(`public-give:${meta.ip ?? "unknown"}`, 8, 60_000);
+  await checkRate(`public-give:${meta.ip ?? "unknown"}`, 8, 60_000);
   const org = await activeOrgBySlug(slug);
 
   // Bot trap: pretend success so the bot learns nothing.

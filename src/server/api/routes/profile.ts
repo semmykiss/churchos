@@ -5,6 +5,8 @@ import { j } from "@/server/audit";
 import { audit } from "@/server/audit";
 import { hashPassword, verifyPassword } from "@/server/auth";
 import { normalizeToE164 } from "@/lib/phone";
+import { encryptField, decryptField } from "@/server/services/tenant/crypto";
+import { generateTotpSecret, otpauthUri, verifyTotp, generateRecoveryCodes, hashRecoveryCode } from "@/server/services/totp";
 
 /**
  * Current-user UI preferences (theme persistence for the multi-theme system).
@@ -226,6 +228,96 @@ export function registerProfileRoutes() {
         userAgent: ctx.userAgent,
       });
 
+      return jsonOk({ ok: true });
+    },
+  });
+
+  // ── Optional TOTP two-factor authentication ────────────────────────────────
+  route({
+    method: "GET",
+    pattern: "users/me/2fa",
+    permission: "",
+    handler: async (ctx) => {
+      const u = await db.user.findUnique({
+        where: { id: ctx.user!.userId },
+        select: { twoFactorEnabled: true, twoFactorRecoveryHashes: true },
+      });
+      return jsonOk({
+        enabled: !!u?.twoFactorEnabled,
+        pending: !!u?.twoFactorRecoveryHashes,
+        recoveryCodesLeft: (() => { try { return (JSON.parse(u?.twoFactorRecoveryHashes ?? "[]") as string[]).length; } catch { return 0; } })(),
+      });
+    },
+  });
+
+  route({
+    method: "POST",
+    pattern: "users/me/2fa/setup",
+    permission: "",
+    handler: async (ctx) => {
+      const secret = generateTotpSecret();
+      const codes = generateRecoveryCodes();
+      await db.user.update({
+        where: { id: ctx.user!.userId },
+        data: {
+          twoFactorSecretEnc: encryptField(secret),
+          twoFactorRecoveryHashes: JSON.stringify(codes.map(hashRecoveryCode)),
+          twoFactorEnabled: false, // enabled only after the first valid code
+        },
+      });
+      await audit({
+        orgId: ctx.user!.orgId, actor: ctx.user!, action: "profile.2fa_setup",
+        entityType: "user", entityId: ctx.user!.userId, ip: ctx.ip, userAgent: ctx.userAgent,
+      });
+      // Secret and recovery codes are shown ONCE — never stored in plaintext.
+      return jsonOk({ secret, otpauth: otpauthUri(secret, ctx.user!.email, "ChurchOS"), recoveryCodes: codes });
+    },
+  });
+
+  route({
+    method: "POST",
+    pattern: "users/me/2fa/enable",
+    permission: "",
+    handler: async (ctx) => {
+      const code = String(ctx.body?.code ?? "").trim();
+      if (!/^\d{6}$/.test(code)) throw badRequest("Enter the 6-digit code from your authenticator.");
+      const u = await db.user.findUnique({
+        where: { id: ctx.user!.userId },
+        select: { twoFactorSecretEnc: true },
+      });
+      const secret = decryptField(u?.twoFactorSecretEnc ?? null);
+      if (!secret || !verifyTotp(secret, code)) throw badRequest("That code is incorrect. Try again.");
+      await db.user.update({ where: { id: ctx.user!.userId }, data: { twoFactorEnabled: true } });
+      await audit({
+        orgId: ctx.user!.orgId, actor: ctx.user!, action: "profile.2fa_enabled",
+        entityType: "user", entityId: ctx.user!.userId, ip: ctx.ip, userAgent: ctx.userAgent,
+      });
+      return jsonOk({ ok: true });
+    },
+  });
+
+  route({
+    method: "POST",
+    pattern: "users/me/2fa/disable",
+    permission: "",
+    handler: async (ctx) => {
+      const password = String(ctx.body?.password ?? "");
+      const code = String(ctx.body?.code ?? "");
+      const row = await db.user.findUnique({
+        where: { id: ctx.user!.userId },
+        select: { passwordHash: true, twoFactorSecretEnc: true },
+      });
+      if (!row || !verifyPassword(password, row.passwordHash)) throw badRequest("Your password is incorrect.");
+      const secret = decryptField(row.twoFactorSecretEnc ?? null);
+      if (!secret || !verifyTotp(secret, code)) throw badRequest("Enter a current 6-digit code from your authenticator.");
+      await db.user.update({
+        where: { id: ctx.user!.userId },
+        data: { twoFactorEnabled: false, twoFactorSecretEnc: null, twoFactorRecoveryHashes: null },
+      });
+      await audit({
+        orgId: ctx.user!.orgId, actor: ctx.user!, action: "profile.2fa_disabled",
+        entityType: "user", entityId: ctx.user!.userId, ip: ctx.ip, userAgent: ctx.userAgent,
+      });
       return jsonOk({ ok: true });
     },
   });

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "crypto";
 import { db } from "@/server/db";
-import { audit, j } from "@/server/audit";
+import { audit, j, verifyAuditChain } from "@/server/audit";
 import { deliverEmail, emailActive } from "@/server/services/integrations";
 import { badRequest, notFound, forbidden } from "@/server/http";
 import { PERMISSIONS, LADDER_PERMISSIONS, effectivePermissionsForRoles, can, type SessionUser } from "@/server/permissions";
@@ -115,8 +115,15 @@ export async function auditLog(user: SessionUser, q: { page?: number; action?: s
       before: safeJson(r.before),
       after: safeJson(r.after),
       ip: r.ip,
+      // Let viewers see whether this entry is covered by the hash chain.
+      integrity: r.hash ? "chained" as const : "legacy" as const,
     })),
   };
+}
+
+/** Audit tamper check for the current tenant (requires audit.view). */
+export async function auditIntegrity(user: SessionUser) {
+  return verifyAuditChain(user.orgId);
 }
 
 // ── admin-initiated password reset ──────────────────────────────────────────

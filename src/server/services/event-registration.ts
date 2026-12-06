@@ -1266,7 +1266,7 @@ export async function publicRegister(
   input: PublicRegistrationInput,
   meta?: Meta,
 ) {
-  checkRate(`public-rsvp:${meta?.ip ?? "unknown"}`, 8, 60_000);
+  await checkRate(`public-rsvp:${meta?.ip ?? "unknown"}`, 8, 60_000);
   const event = await db.event.findFirst({
     where: { id: eventId, status: { not: "cancelled" } },
   });
