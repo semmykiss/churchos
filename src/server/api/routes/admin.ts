@@ -92,12 +92,12 @@ export function registerAdminRoutes() {
   });
 
   route({
-    method: "POST", pattern: "admin/imports/:id/commit", permission: "admin.view",
+    method: "POST", pattern: "admin/imports/:id/commit", permission: "admin.manage",
     handler: async (ctx) => admin.commitImport(ctx.user!, ctx.params.id, { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined }),
   });
 
   route({
-    method: "POST", pattern: "admin/imports/:id/rollback", permission: "admin.view",
+    method: "POST", pattern: "admin/imports/:id/rollback", permission: "admin.manage",
     handler: async (ctx) => admin.rollbackImport(ctx.user!, ctx.params.id, { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined }),
   });
 

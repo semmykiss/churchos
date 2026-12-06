@@ -419,8 +419,8 @@ export function effectivePermissionsForRoles(roles: RolePermissionShape[]): stri
 
     for (const p of flat) {
       if (LADDER_PERMISSIONS.has(p)) continue; // matrix owns ladder keys
-      const module = moduleForExtraPermission(p);
-      if (module && (merged[module] ?? 0) < 1) continue; // module is OFF
+      const extraModule = moduleForExtraPermission(p);
+      if (extraModule && (merged[extraModule] ?? 0) < 1) continue; // module is OFF
       expandPermissionToken(p, add);
     }
     for (const p of permissionsForMatrix(stored)) out.add(p);

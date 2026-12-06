@@ -1,4 +1,4 @@
-import { createHmac, randomUUID, timingSafeEqual } from "crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "crypto";
 import { db } from "@/server/db";
 import { audit, j } from "@/server/audit";
 import { badRequest, forbidden, notFound } from "@/server/http";
@@ -45,7 +45,12 @@ type TrackPayload =
   | { t: "open"; orgId: string; messageId: string; recipientId: string }
   | { t: "unsubscribe"; orgId: string; messageId: string; recipientId: string; channel: string; category: string };
 
-const secret = () => process.env.CAMPAIGN_TOKEN_SECRET || process.env.DATABASE_URL || "churchos-dev-campaign-secret";
+// Prefer an explicit secret; derive from AUTH_SECRET, then DATABASE_URL (both
+// deployment-specific) — never a value everyone can read in the source tree.
+const secret = () =>
+  process.env.CAMPAIGN_TOKEN_SECRET
+  || process.env.AUTH_SECRET
+  || createHash("sha256").update(`churchos-campaign|${process.env.DATABASE_URL ?? "dev"}`).digest("hex");
 
 export function createCampaignToken(payload: TrackPayload): string {
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");

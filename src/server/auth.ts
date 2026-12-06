@@ -55,14 +55,17 @@ export async function login(email: string, password: string, meta: { ip?: string
     return { ok: false, error: "Account temporarily locked. Try again later." };
   }
   if (!verifyPassword(password, user.passwordHash)) {
-    const failed = user.failedAttempts + 1;
-    await db.user.update({
-      where: { id: user.id },
-      data: {
-        failedAttempts: failed,
-        lockedUntil: failed >= 8 ? new Date(Date.now() + 15 * 60 * 1000) : null,
-      },
-    });
+    // Atomic increment: a read-modify-write here loses increments under
+    // concurrent attempts, which lets a distributed brute force skip lockout.
+    await db.user.update({ where: { id: user.id }, data: { failedAttempts: { increment: 1 } } });
+    const fresh = await db.user.findUnique({ where: { id: user.id }, select: { failedAttempts: true } });
+    const failed = fresh?.failedAttempts ?? user.failedAttempts + 1;
+    if (failed >= 8) {
+      await db.user.update({
+        where: { id: user.id },
+        data: { lockedUntil: new Date(Date.now() + 15 * 60 * 1000) },
+      });
+    }
     await writeLoginAudit(user.id, user.email, "auth.login_failed", meta);
     return { ok: false, error: "Invalid email or password." };
   }

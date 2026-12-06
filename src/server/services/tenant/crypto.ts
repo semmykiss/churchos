@@ -26,6 +26,11 @@ function encryptionKey(): Buffer {
     if (b64.length === 32) return b64;
     return createHash("sha256").update(raw).digest();
   }
+  if (process.env.NODE_ENV === "production") {
+    // Fail CLOSED: KYC identifiers must never be encrypted under a key that
+    // everyone can derive from the source code.
+    throw new Error("CHMS_ENCRYPTION_KEY must be set in production before storing or reading tenant KYC data.");
+  }
   if (!warned) {
     warned = true;
     console.warn("[tenant/crypto] CHMS_ENCRYPTION_KEY not set — using derived DEV key. Set a real 32-byte key (KMS/Vault) before production.");

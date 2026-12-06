@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "crypto";
 import { db } from "@/server/db";
 import { can, moduleLevel, type SessionUser } from "@/server/permissions";
-import { ApiError, badRequest, forbidden, notFound } from "@/server/http";
+import { ApiError, badRequest, forbidden, notFound, safeEqual } from "@/server/http";
 import { audit } from "@/server/audit";
 import { pushNotifications } from "@/server/services/notifications";
 import { deliverEmail, emailActive } from "@/server/services/integrations";
@@ -752,7 +752,7 @@ export async function guestJoinToken(meetingId: string, input: { name?: string; 
   const meeting = await db.meeting.findFirst({ where: { id: meetingId } });
   if (!meeting || meeting.status === "cancelled" || meeting.status === "completed") throw notFound("Meeting not found.");
   if (!meeting.guestAccess) throw forbidden("This meeting does not allow guests.");
-  if (meeting.password && input.password?.trim() !== (meeting.password ?? "")) throw badRequest("Incorrect meeting access code.");
+  if (meeting.password && !safeEqual(input.password?.trim(), meeting.password ?? "")) throw badRequest("Incorrect meeting access code.");
   const cfg = requireLiveKit();
   const name = input.name?.trim().slice(0, 60) || "Guest";
   const roomName = `${LIVEKIT_ROOM_PREFIX}${meeting.id}`;
@@ -948,5 +948,3 @@ export async function removeParticipant(user: SessionUser, meetingId: string, pa
 export function guestIdentity(): string {
   return `guest-${randomBytes(4).toString("hex")}`;
 }
-
-export const _debugUnused = { randomUUID, j };

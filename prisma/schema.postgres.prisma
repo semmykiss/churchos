@@ -8,17 +8,17 @@
 //   • append-only audit_log
 //   • posted gifts immutable — refunds/corrections are reversal records
 //   • person (not household) is the subject of attendance & giving
-// SQLite (local, Windows-friendly). UUIDs stored as text ids.
+// PostgreSQL (production). Generated from schema.prisma — keep in sync.. UUIDs stored as text ids.
 // ─────────────────────────────────────────────────────────────────────────────
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
 datasource db {
   provider      = "postgresql"
   url           = env("DATABASE_URL")
-  binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
 // ═══════════════════════════ TENANCY & ACCESS ═══════════════════════════════
@@ -150,12 +150,14 @@ model Membership {
   joinedAt        DateTime  @default(now())
   org             Organization @relation(fields: [orgId], references: [id])
   user            User         @relation(fields: [userId], references: [id])
+  person          Person?      @relation("MembershipPerson", fields: [personId], references: [id])
 
   roleAssignments RoleAssignment[]
   sessions        Session[]
 
   @@unique([orgId, userId])
   @@index([orgId])
+  @@index([personId])
 }
 
 model Session {
@@ -254,7 +256,7 @@ model Person {
   source             String?   // guest_card | referral | outreach | whatsapp | online | import | other
   invitedByPersonId  String?
   assignedShepherdId String?
-  directoryPrivacy   String?   @default("{}") // JSON member-directory opt-in: { phone, email, birthday, address }
+  directoryPrivacy   String?   @default("{}") // JSON member-directory opt-in: { phone, email, birthday, address, anniversary }
   lastAttendedAt     DateTime?
   lastContactedAt    DateTime?
   photoUrl         String?
@@ -297,6 +299,8 @@ model Person {
   milestones          PersonMilestone[]
   careNotes           PersonNote[]
   consents            PersonConsent[]
+  eventRegistrations  EventRegistration[]
+  memberships         Membership[]     @relation("MembershipPerson")
 
   @@index([orgId])
   @@index([orgId, lastName])
@@ -666,10 +670,12 @@ model AttendanceRecord {
   notes              String?
   correctedByName    String?
   correctedReason    String?
+  clientRef          String? // client-generated id from the offline kiosk queue — replay-safe sync
   event              Event         @relation(fields: [eventId], references: [id])
   person             Person        @relation(fields: [personId], references: [id])
 
   @@unique([personId, eventId])
+  @@unique([orgId, clientRef])
   @@index([orgId, eventId])
 }
 
@@ -901,7 +907,7 @@ model GivingCommitment {
 model Message {
   id            String    @id @default(cuid())
   orgId         String
-  channel       String // email | sms
+  channel       String // email | sms | cascade
   subject       String?
   bodyHtml      String?
   bodyText      String?
@@ -929,6 +935,8 @@ model MessageRecipient {
   personId          String
   address           String
   status            String    @default("queued") // queued | sent | delivered | failed | bounced | opted_out
+  channel           String? // channel actually used (cascade resolves per recipient: whatsapp | sms | email)
+  attempts          String? // JSON [{channel, status, error?, at}] — cascade delivery trail
   providerMessageId String?
   sentAt            DateTime?
   deliveredAt       DateTime?
@@ -1274,7 +1282,9 @@ model PartnerUser {
   email        String    @unique
   name         String
   passwordHash String
+  role         String    @default("owner") // owner | admin | support | readonly — partner RBAC
   status       String    @default("active") // active | disabled
+  mustChangePassword Boolean @default(false) // temp-password accounts must reset at next login
   lastLoginAt  DateTime?
   failedAttempts Int     @default(0) // login lockout — mirrors church User
   lockedUntil  DateTime?
@@ -1311,6 +1321,25 @@ model License {
   org       Organization @relation(fields: [orgId], references: [id])
 
   @@index([status])
+}
+
+/// Append-only license lifecycle trail — every provisioning/licensing mutation
+/// (issue, renew, plan/seats change, status transition, key reveal) writes one
+/// row so the partner console can show a tamper-evident history per license.
+model LicenseEvent {
+  id                 String   @id @default(cuid())
+  orgId              String
+  licenseId          String
+  type               String   // issued | renewed | plan_changed | seats_changed | status_changed | key_revealed
+  before             String?  // JSON snapshot of the changed fields pre-mutation
+  after              String?  // JSON snapshot post-mutation
+  note               String?
+  actorPartnerUserId String?
+  actorLabel         String?  // partner email at time of action
+  createdAt          DateTime @default(now())
+
+  @@index([licenseId])
+  @@index([orgId])
 }
 
 /// Replay store for partner mutations carrying an Idempotency-Key header.
@@ -2830,6 +2859,7 @@ model EventRegistration {
 
   event      Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
   ticketType EventTicketType? @relation(fields: [ticketTypeId], references: [id])
+  person     Person?          @relation(fields: [personId], references: [id], onDelete: SetNull)
 
   @@index([orgId, eventId])
   @@index([eventId, status])
@@ -2853,4 +2883,143 @@ model EventProgramItem {
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@index([orgId, eventId, startsAt])
+}
+
+// ═══════════════ PLATFORM (server-global + push + credits + backups) ═══════════════
+
+/// Server-global key/value store (NOT tenant-scoped): VAPID push keys, feature
+/// bootstrap markers, etc. Values may hold JSON.
+model ServerSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+/// A browser/OS push subscription (Web Push) for one user on one device.
+model PushSubscription {
+  id        String   @id @default(cuid())
+  orgId     String
+  userId    String
+  endpoint  String   @unique
+  p256dh    String // keying material (base64url)
+  auth      String // auth secret (base64url)
+  userAgent String?
+  createdAt DateTime @default(now())
+  lastErrorAt DateTime?
+
+  @@index([orgId, userId])
+}
+
+/// Append-only SMS credit ledger. delta < 0 = spend, delta > 0 = top-up/grant.
+/// balanceAfter is stamped per row so the balance is auditable without replaying sums.
+model SmsCreditLedger {
+  id           String   @id @default(cuid())
+  orgId        String
+  delta        Int // negative = spend (per 160-char segment), positive = top-up
+  reason       String // sms_send | manual_topup | adjustment | grant_promo
+  refType      String? // e.g. "message"
+  refId        String?
+  balanceAfter Int
+  createdById  String?
+  createdByName String?
+  createdAt    DateTime @default(now())
+
+  @@index([orgId, createdAt])
+}
+
+/// ── MEETINGS (LiveKit-based video conferencing) ─────────────────────────────
+
+model Meeting {
+  id                    String    @id @default(cuid())
+  orgId                 String
+  createdByMembershipId String?
+  title                 String
+  description           String?
+  agenda                String?
+  category              String    @default("department") // department | ministry | leadership | church_wide | committee | one_on_one | prayer | bible_study | special
+  accessType            String    @default("private") // private | group | church_wide
+  groupId               String?   // department/ministry scope (Group.id)
+  scheduledAt           DateTime
+  durationMins          Int       @default(30)
+  status                String    @default("scheduled") // scheduled | ongoing | completed | cancelled
+  waitingRoom           Boolean   @default(false)
+  password              String?   // optional join code (plain; org-scoped + expiring tokens are the real gate)
+  recordingEnabled      Boolean   @default(false) // host may start/stop; storage requires egress infra
+  guestAccess           Boolean   @default(false) // non-members may join with the link + code
+  recurrence            String?   // none | daily | weekly | monthly (label; next occurrence derived client-side)
+  endedAt               DateTime?
+  createdByName         String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  participants MeetingParticipant[]
+  messages     MeetingChatMessage[]
+  recordings   MeetingRecording[]
+
+  @@index([orgId, scheduledAt])
+  @@index([orgId, status])
+  @@index([groupId])
+}
+
+model MeetingParticipant {
+  id        String    @id @default(cuid())
+  orgId     String
+  meetingId String
+  personId  String?
+  userId    String?
+  email     String?   // guest invitations
+  name      String?
+  role      String    @default("participant") // host | participant
+  status    String    @default("invited") // invited | accepted | declined | waiting | admitted | joined | left
+  joinedAt  DateTime?
+  leftAt    DateTime?
+  meeting   Meeting   @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId])
+  @@index([orgId, userId])
+  @@index([personId])
+}
+
+model MeetingChatMessage {
+  id           String   @id @default(cuid())
+  orgId        String
+  meetingId    String
+  senderUserId String?
+  senderName   String
+  kind         String   @default("chat") // chat | announcement | system
+  body         String
+  createdAt    DateTime @default(now())
+  meeting      Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, createdAt])
+}
+
+model MeetingRecording {
+  id           String    @id @default(cuid())
+  orgId        String
+  meetingId    String
+  startedAt    DateTime
+  endedAt      DateTime?
+  status       String    @default("unavailable") // recording | unavailable | ready
+  fileUrl      String?
+  fileRecordId String?
+  meeting      Meeting   @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId])
+}
+
+/// One tenant data backup snapshot (JSON or XLSX) written to disk.
+model BackupRecord {
+  id           String   @id @default(cuid())
+  orgId        String
+  kind         String   @default("manual") // manual | weekly
+  format       String   @default("json") // json | xlsx
+  sizeBytes    Int      @default(0)
+  path         String // relative path under backup/
+  tableCounts  String? // JSON {people: 49, donations: 1534, …}
+  createdById  String?
+  createdByName String?
+  createdAt    DateTime @default(now())
+
+  @@index([orgId, createdAt])
 }

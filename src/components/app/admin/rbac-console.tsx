@@ -342,7 +342,13 @@ export function RolesWorkspace({ onManageMembers, openCreate }: { onManageMember
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState<RoleView>("levels");
   const [createOpen, setCreateOpen] = useState(!!openCreate);
-  useEffect(() => { if (openCreate) setCreateOpen(true); }, [openCreate]);
+  // Open the create dialog when the parent signals (quick action) — adjusted
+  // during render rather than in an effect to avoid a cascading render.
+  const [lastOpenSignal, setLastOpenSignal] = useState(openCreate);
+  if (openCreate !== lastOpenSignal) {
+    setLastOpenSignal(openCreate);
+    if (openCreate) setCreateOpen(true);
+  }
   const [renameOpen, setRenameOpen] = useState(false);
   const [dupOpen, setDupOpen] = useState(false);
 
@@ -537,7 +543,13 @@ function LevelsEditor({ role, modules, canManage, saving, onSave }: {
   const locked = role.key === "owner";
   const saved = JSON.stringify(Object.fromEntries(Object.entries(role.accessMatrix ?? {}).filter(([, v]) => Number(v) > 0)));
   const [draft, setDraft] = useState<Record<string, number>>(() => JSON.parse(saved));
-  useEffect(() => { setDraft(JSON.parse(saved)); }, [saved]);
+  // Re-sync the draft when the saved matrix changes underneath us (another
+  // admin saved, or the role switched) — adjusted during render, not an effect.
+  const [lastSaved, setLastSaved] = useState(saved);
+  if (lastSaved !== saved) {
+    setLastSaved(saved);
+    setDraft(JSON.parse(saved));
+  }
   const current = JSON.stringify(Object.fromEntries(Object.entries(draft).filter(([, v]) => Number(v) > 0)));
   const dirty = current !== saved;
   const editable = canManage && !locked && !saving;
@@ -926,7 +938,11 @@ export function MembersWorkspace({ user, openAdd }: { user: SessionUser; openAdd
   const [rolesFor, setRolesFor] = useState<MemberRow | null>(null);
   const [addOpen, setAddOpen] = useState(!!openAdd);
   const [resetFor, setResetFor] = useState<MemberRow | null>(null);
-  useEffect(() => { if (openAdd) setAddOpen(true); }, [openAdd]);
+  const [lastAddSignal, setLastAddSignal] = useState(openAdd);
+  if (openAdd !== lastAddSignal) {
+    setLastAddSignal(openAdd);
+    if (openAdd) setAddOpen(true);
+  }
 
   useEffect(() => { const t = setTimeout(() => setDebounced(search), 300); return () => clearTimeout(t); }, [search]);
 
@@ -1191,7 +1207,11 @@ function AddUserDialog({ roles, onClose, onCreated }: { roles: AccessRole[]; onC
 function ResetPasswordDialog({ member, onClose }: { member: MemberRow | null; onClose: () => void }) {
   const [result, setResult] = useState<{ link: string; emailed: boolean; expiresAt: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setResult(null); }, [member]);
+  const [lastMember, setLastMember] = useState(member);
+  if (member !== lastMember) {
+    setLastMember(member);
+    setResult(null);
+  }
   return (
     <Dialog open={!!member} onOpenChange={(v) => { if (!v) onClose(); }}>
       <DialogContent className="sm:max-w-lg">

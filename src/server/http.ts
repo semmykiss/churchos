@@ -1,6 +1,7 @@
 /**
  * HTTP helpers for the API layer (backend only).
  */
+import { timingSafeEqual } from "crypto";
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -18,6 +19,17 @@ export const unauthorized = (msg = "Sign in required.") => new ApiError(401, "un
 export const forbidden = (msg = "You do not have permission to do that.") => new ApiError(403, "forbidden", msg);
 export const notFound = (msg = "Not found.") => new ApiError(404, "not_found", msg);
 export const conflict = (msg: string, details?: unknown) => new ApiError(409, "conflict", msg, details);
+
+/**
+ * Constant-time string comparison for bearer tokens, pickup codes and other
+ * short secrets. Plain `===` leaks length/content through timing differences.
+ * Returns false immediately when the values differ in length (lengths of
+ * tokens are not secret), then compares bytes without early exit.
+ */
+export function safeEqual(a: unknown, b: unknown): boolean {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
 
 export function jsonOk(data: unknown, init?: ResponseInit): Response {
   return new Response(JSON.stringify(data), {

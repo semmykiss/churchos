@@ -1,7 +1,7 @@
 import { randomBytes } from "crypto";
 import { db } from "@/server/db";
 import { audit } from "@/server/audit";
-import { badRequest, forbidden, notFound } from "@/server/http";
+import { badRequest, forbidden, notFound, safeEqual } from "@/server/http";
 import { can, type SessionUser } from "@/server/permissions";
 
 /**
@@ -470,7 +470,7 @@ export async function kioskCheckout(kiosk: KioskCtx, childId: string, code?: str
   if (!row) throw notFound("No active check-in found for that child.");
 
   let authorized = false;
-  if (code && row.pickupCode && code.trim().toLowerCase() === row.pickupCode.toLowerCase()) authorized = true;
+  if (code && row.pickupCode && safeEqual(code.trim().toLowerCase(), row.pickupCode.toLowerCase())) authorized = true;
   if (!authorized && guardianPersonId) {
     const rel = await db.personRelationship.findFirst({
       where: {

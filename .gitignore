@@ -77,3 +77,6 @@ backup/
 /seat-test.txt
 /jar.txt
 /verify-final.png
+/seat-*.json
+/seat-*.txt
+/.verify/

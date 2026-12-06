@@ -124,14 +124,16 @@ export function MessageSelectionDialog({ personIds, permissions, onClose }: {
     setBusy(true);
     try {
       // 1) create the message with the explicit audience (consent re-applied server-side)
-      const msg = await api.post<MessageResp>("/comms/messages", {
+      // Route contract: message create/send live under bare "messages" (see
+      // routes/comms.ts); only the preview/credit helpers use the comms/ prefix.
+      const msg = await api.post<MessageResp>("/messages", {
         channel: route,
         subject: route === "email" ? subject.trim() || undefined : undefined,
         bodyText: body.trim(),
         audience: { segment: { personIds } },
       });
       // 2) fire it now
-      await api.post(`/comms/messages/${msg.id}/send`);
+      await api.post(`/messages/${msg.id}/send`);
       setPhase("sent");
       toast.success(`Message sent to ${msg.recipientCount} ${msg.recipientCount === 1 ? "person" : "people"}.`);
     } catch (err) {

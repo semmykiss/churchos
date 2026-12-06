@@ -18,7 +18,8 @@ const db = new PrismaClient();
 let pass = 0, fail = 0;
 const ck = (label: string, ok: boolean, extra = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}: ${label}${extra ? " — " + extra : ""}`);
-  ok ? pass++ : fail++;
+  if (ok) pass++;
+  else fail++;
 };
 
 await ensureFirstRunBootstrap(); // first run — creates everything

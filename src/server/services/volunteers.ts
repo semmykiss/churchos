@@ -1,6 +1,6 @@
 import { db } from "@/server/db";
 import { audit } from "@/server/audit";
-import { badRequest, notFound, forbidden, conflict, ApiError, unauthorized } from "@/server/http";
+import { badRequest, notFound, forbidden, conflict, ApiError, unauthorized, safeEqual } from "@/server/http";
 import { can, type SessionUser } from "@/server/permissions";
 import { pushNotifications, userIdsForPersons } from "@/server/services/notifications";
 import { randomBytes } from "crypto";
@@ -247,7 +247,7 @@ export async function respondToAssignment(
   const viaToken = !!input.token;
   let respondedVia: string;
   if (viaToken) {
-    if (input.token !== assignment.responseToken) throw forbidden("Invalid or expired response token.");
+    if (!safeEqual(input.token, assignment.responseToken)) throw forbidden("Invalid or expired response token.");
     respondedVia = "sms_link";
   } else {
     if (!user) throw unauthorized("Sign in required.");
@@ -291,7 +291,7 @@ export async function markNoShow(user: SessionUser, id: string, meta: { ip?: str
 export async function requestSwap(user: SessionUser, assignmentId: string, input: { token?: string; withPersonId?: string }, meta: { ip?: string; userAgent?: string }) {
   const assignment = await db.assignment.findFirst({ where: { id: assignmentId, orgId: user.orgId } });
   if (!assignment) throw notFound("Assignment not found.");
-  if (input.token && input.token !== assignment.responseToken) throw forbidden("Invalid response token.");
+  if (input.token && !safeEqual(input.token, assignment.responseToken)) throw forbidden("Invalid response token.");
   if (!input.withPersonId) throw badRequest("withPersonId is required.");
   if (input.withPersonId === assignment.personId) throw badRequest("You cannot swap with yourself.");
   const incoming = await db.person.findFirst({ where: { id: input.withPersonId, orgId: user.orgId, deletedAt: null } });

@@ -1,6 +1,6 @@
 import { route } from "@/server/api/router";
 import { can } from "@/server/permissions";
-import { badRequest, forbidden } from "@/server/http";
+import { badRequest, forbidden, safeEqual } from "@/server/http";
 import { db } from "@/server/db";
 import { createHmac, timingSafeEqual } from "crypto";
 import { decryptField } from "@/server/services/tenant/crypto";
@@ -29,7 +29,7 @@ export function registerWhatsAppRoutes() {
       const mode = ctx.query.get("hub.mode");
       const token = ctx.query.get("hub.verify_token");
       const challenge = ctx.query.get("hub.challenge") ?? "";
-      if (mode === "subscribe" && token && token === account.webhookVerifyToken) {
+      if (mode === "subscribe" && token && safeEqual(token, account.webhookVerifyToken)) {
         return new Response(challenge, { status: 200, headers: { "Content-Type": "text/plain" } });
       }
       return new Response("Forbidden", { status: 403 });

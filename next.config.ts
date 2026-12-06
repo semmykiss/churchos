@@ -4,11 +4,27 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // exceljs is CommonJS-heavy — keep it external to the server bundle
   serverExternalPackages: ["exceljs"],
-  /* config options here */
+  // Type errors now FAIL the build (dev scripts are excluded from tsconfig;
+  // src must stay type-clean so broken code cannot ship silently).
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
   reactStrictMode: false,
+  // Baseline security headers for every response. The app is same-origin only
+  // (no third-party iframes), so frame-ancestors 'self' is correct.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(self)" },
+        ],
+      },
+    ];
+  },
   // Small-sandbox guard: the dev-server API graph is large; cap Turbopack's
   // heap so it collects garbage instead of being reaped by the OOM killer
   // mid-compile (which otherwise loops: respawn → compile → OOM → respawn).

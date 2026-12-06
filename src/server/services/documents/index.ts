@@ -187,11 +187,21 @@ async function serializeDocs(
 
 // ── short-lived signed file URLs (no blob caching, hard content-disposition) ─
 
-const FILE_SIGNING_SECRET = process.env.AUTH_SECRET ?? "chms-local-dev-secret";
+// A static fallback would let anyone forge 5-minute URLs for any org's files.
+// Resolve lazily so builds without secrets still compile, but any real signing
+// or verification in production FAILS CLOSED until a secret is configured.
 const FILE_URL_TTL_SECONDS = 300;
 
+function fileSigningSecret(): string {
+  const secret = process.env.FILE_SIGNING_SECRET ?? process.env.AUTH_SECRET;
+  if (!secret && process.env.NODE_ENV === "production") {
+    throw new Error("FILE_SIGNING_SECRET or AUTH_SECRET must be set in production.");
+  }
+  return secret ?? "chms-local-dev-secret";
+}
+
 function fileSignature(payload: string, exp: number): string {
-  return createHmac("sha256", FILE_SIGNING_SECRET).update(`${payload}.${exp}`).digest("hex");
+  return createHmac("sha256", fileSigningSecret()).update(`${payload}.${exp}`).digest("hex");
 }
 
 /** Signed, 5-minute download URL for one stored version. */
@@ -288,7 +298,14 @@ export async function serveOrgLogo(orgId: string): Promise<Response> {
 
   const external = typeof s.logoUrl === "string" ? s.logoUrl.trim() : "";
   if (external) {
-    return new Response(null, { status: 302, headers: { location: external, "cache-control": "public, max-age=60, must-revalidate" } });
+    // Only http(s) targets are valid logo URLs — never allow javascript:,
+    // data: or other schemes into a redirect header.
+    let url: URL;
+    try { url = new URL(external); } catch { throw notFound("No logo is configured for this church."); }
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      throw notFound("No logo is configured for this church.");
+    }
+    return new Response(null, { status: 302, headers: { location: url.toString(), "cache-control": "public, max-age=60, must-revalidate" } });
   }
   throw notFound("No logo is configured for this church.");
 }
@@ -1311,7 +1328,11 @@ export async function serveVersion(
   opts: { shareToken?: string | null; exp?: string | null; sig?: string | null; inline?: boolean; ip?: string | null; userAgent?: string | null }
 ): Promise<Response> {
   const version = await db.documentVersion.findUnique({ where: { id: versionId }, include: { document: true } });
-  if (!version || version.document.orgId !== (user?.orgId ?? version.document.orgId)) throw notFound("File not found.");
+  if (!version) throw notFound("File not found.");
+  // An authenticated session must never read a version from another tenant,
+  // signed URL or not. Anonymous requests are validated by the share token
+  // below, which is bound to this exact document.
+  if (user && version.document.orgId !== user.orgId) throw notFound("File not found.");
   const doc = version.document;
   assertValidFileSig(versionId, opts.shareToken ?? null, opts.exp ?? null, opts.sig ?? null);
 

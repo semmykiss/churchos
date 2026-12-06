@@ -1351,11 +1351,16 @@ export async function settleOnlinePayment(paymentId: string): Promise<{ id: stri
 
   const pm = op.paymentMethodId ? await db.paymentMethod.findUnique({ where: { id: op.paymentMethodId } }) : null;
   const method = pm?.type === "ach" ? "ach" : "card";
-  const splits = (JSON.parse(op.splitsJson || "[]") as { fundId: string; amountCents: number }[]).filter((s) => s?.fundId);
-  const metaInfo = JSON.parse(op.metaJson || "{}") as {
+  // Corrupt JSON in a stored payment row must not 500 the webhook and stall
+  // settlement forever — fall back to an empty split and default metadata.
+  const parseJson = <T>(raw: string | null | undefined, fallback: T): T => {
+    try { return raw ? (JSON.parse(raw) as T) : fallback; } catch { return fallback; }
+  };
+  const splits = (parseJson<{ fundId: string; amountCents: number }[]>(op.splitsJson, [])).filter((s) => s?.fundId);
+  const metaInfo = parseJson<{
     giftAmountCents?: number; coverFee?: boolean; memo?: string;
     recurring?: { frequency: string; anchorDay?: number } | null;
-  };
+  }>(op.metaJson, {});
   const giftAmount = Math.round(Number(metaInfo.giftAmountCents ?? op.amountCents));
   const personRow = await db.person.findUnique({ where: { id: op.personId }, select: { firstName: true, lastName: true } });
   const donorName = personRow ? `${personRow.firstName} ${personRow.lastName}`.trim() : "Online gift";

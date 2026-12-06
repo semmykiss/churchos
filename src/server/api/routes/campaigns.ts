@@ -2,6 +2,13 @@ import { route } from "@/server/api/router";
 import * as campaigns from "@/server/services/campaigns";
 import type { Segment } from "@/server/services/comms";
 
+/** Church names are admin-controlled but still must not inject into HTML. */
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (c) => (
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as Record<string, string>)[c] ?? c
+  ));
+}
+
 function segmentOf(raw: unknown): Segment {
   const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const arr = (k: string) => (Array.isArray(s[k]) ? (s[k] as unknown[]).map(String) : undefined);
@@ -78,12 +85,13 @@ export function registerCampaignRoutes() {
     method: "GET", pattern: "u/:token", isPublic: true,
     handler: async (ctx) => {
       const { churchName, channel } = await campaigns.applyUnsubscribe(ctx.params.token);
+      const safeName = escapeHtml(churchName);
       const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unsubscribed — ChurchOS</title></head>
 <body style="margin:0;background:#f4f5f9;font-family:Inter,system-ui,sans-serif;color:#14161c;display:grid;place-items:center;min-height:100vh">
   <div style="max-width:440px;margin:24px;padding:32px;background:#fff;border:1px solid #e4e7f0;border-radius:18px;box-shadow:0 1px 2px rgba(20,22,28,.05)">
-    <p style="margin:0;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#646a7a">${churchName}</p>
+    <p style="margin:0;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:#646a7a">${safeName}</p>
     <h1 style="margin:14px 0 8px;font-size:24px;letter-spacing:-.02em">You&rsquo;re unsubscribed</h1>
-    <p style="margin:0;color:#4b5162;line-height:1.6;font-size:14px">You will no longer receive ${channel === "sms" ? "SMS" : "email"} messages in this category from ${churchName}. You can change this any time in your church profile.</p>
+    <p style="margin:0;color:#4b5162;line-height:1.6;font-size:14px">You will no longer receive ${channel === "sms" ? "SMS" : "email"} messages in this category from ${safeName}. You can change this any time in your church profile.</p>
   </div>
 </body></html>`;
       return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });

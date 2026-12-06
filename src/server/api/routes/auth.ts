@@ -26,6 +26,11 @@ import { randomBytes } from "crypto";
 
 const TOKEN_TTL_MS = 15 * 60 * 1000;
 const SESSION_COOKIE_MAX_AGE = 30 * 24 * 3600;
+// SECURITY: returning a raw one-time token in the JSON body is a dev-only
+// convenience for the sandbox (the UI shows it as a clickable link). In a
+// hosted deployment this would let anyone who knows an email sign in as that
+// user, so production must never disclose the token.
+const DEV_LINKS = process.env.NODE_ENV !== "production";
 
 /** Session cookie for THIS request — embedded-preview safe (see http.ts). */
 function sessionCookie(sessionId: string, req: Request): string {
@@ -100,6 +105,11 @@ export function registerAuthRoutes() {
       const email = optStr(ctx.body?.email);
       const password = optStr(ctx.body?.password);
       if (!email || !password) throw badRequest("Email and password are required.");
+      // Per-account lockout alone cannot stop credential stuffing across many
+      // accounts — throttle by source IP too.
+      if (rateLimited(`login|${ctx.ip ?? "unknown"}`, 30, 5 * 60 * 1000)) {
+        return jsonOk({ error: "rate_limited", message: "Too many sign-in attempts from this address. Try again in a few minutes." }, { status: 429 });
+      }
       const result = await login(email, password, { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined });
       if (!result.ok || !result.sessionId) {
         return jsonOk({ error: "invalid_credentials", message: result.error }, { status: 401 });
@@ -121,6 +131,11 @@ export function registerAuthRoutes() {
       }
       // Bootstrap first so a fresh hosted deployment can sign in by magic link.
       await ensureFirstRunBootstrap();
+      if (!DEV_LINKS) {
+        // No outbound mail provider is wired into this endpoint; issuing a
+        // token we cannot deliver would leave an undeliverable credential.
+        return jsonOk({ ok: true, message: "One-time sign-in links are not available in this deployment." });
+      }
       const user = await db.user.findUnique({ where: { email } });
       let devLink: string | undefined;
       if (user && user.status === "active") {
@@ -164,6 +179,9 @@ export function registerAuthRoutes() {
       if (!email) throw badRequest("Email is required.");
       if (rateLimited(`reset|${ctx.ip ?? "unknown"}|${email}`)) {
         return jsonOk({ ok: true, message: "If that email has access, a reset link is on its way." });
+      }
+      if (!DEV_LINKS) {
+        return jsonOk({ ok: true, message: "Password-reset links are not available in this deployment." });
       }
       const user = await db.user.findUnique({ where: { email } });
       let devLink: string | undefined;
