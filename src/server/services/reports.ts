@@ -1,6 +1,7 @@
 import { db } from "@/server/db";
 import { j } from "@/server/audit";
-import type { SessionUser } from "@/server/permissions";
+import { forbidden } from "@/server/http";
+import { canSeeAggregateGiving, type SessionUser } from "@/server/permissions";
 import {
   startOfWeek, addDays, subWeeks, subDays, startOfMonth, subMonths, addMonths, startOfYear, format, differenceInWeeks,
 } from "date-fns";
@@ -118,17 +119,26 @@ export async function thisWeekReport(user: SessionUser) {
   }));
   const followUpsPending = firstTimeGuests.filter((g) => g.followUpStatus !== "completed").length;
 
-  // giving month-to-date (posted) + last month + budget from org settings
-  const mtdStart = startOfMonth(now);
-  const lastMonthStart = startOfMonth(subMonths(now, 1));
-  const [mtd, lastMonth] = await Promise.all([
-    db.donation.aggregate({ where: { orgId, status: "posted", receivedOn: { gte: mtdStart } }, _sum: { amountCents: true } }),
-    db.donation.aggregate({
-      where: { orgId, status: "posted", receivedOn: { gte: lastMonthStart, lt: mtdStart } },
-      _sum: { amountCents: true },
-    }),
-  ]);
+  // Giving aggregates are finance/pastor-only. Do not even query donations for
+  // other viewers — zero values would still imply church-wide totals, and a
+  // downgraded user must never see totals again through this shared report.
+  const givingVisible = canSeeAggregateGiving(user);
   const settings = await orgSettings(orgId);
+  let mtdCents = 0;
+  let lastMonthCents = 0;
+  if (givingVisible) {
+    const mtdStart = startOfMonth(now);
+    const lastMonthStart = startOfMonth(subMonths(now, 1));
+    const [mtd, lastMonth] = await Promise.all([
+      db.donation.aggregate({ where: { orgId, status: "posted", receivedOn: { gte: mtdStart } }, _sum: { amountCents: true } }),
+      db.donation.aggregate({
+        where: { orgId, status: "posted", receivedOn: { gte: lastMonthStart, lt: mtdStart } },
+        _sum: { amountCents: true },
+      }),
+    ]);
+    mtdCents = mtd._sum.amountCents ?? 0;
+    lastMonthCents = lastMonth._sum.amountCents ?? 0;
+  }
 
   // open care cases (confidentiality-aware)
   const vis = careVisibility(user.roleKeys);
@@ -171,9 +181,10 @@ export async function thisWeekReport(user: SessionUser) {
     attendanceSameWeekLastYear: lyCount > 0 ? lyCount : null,
     firstTimeGuests,
     followUpsPending,
-    givingMtdCents: mtd._sum.amountCents ?? 0,
-    givingBudgetCents: settings.monthlyBudgetCents ?? null,
-    givingLastMonthCents: lastMonth._sum.amountCents ?? 0,
+    givingVisible,
+    givingMtdCents: mtdCents,
+    givingBudgetCents: givingVisible ? settings.monthlyBudgetCents ?? null : null,
+    givingLastMonthCents: lastMonthCents,
     openCareCases: openCases.map((c) => ({
       id: c.id,
       person: nameOf(cpMap.get(c.personId)),
@@ -265,6 +276,11 @@ export async function attendanceReport(user: SessionUser, weeks = 12) {
 // ── giving trend ─────────────────────────────────────────────────────────────
 
 export async function givingReport(user: SessionUser, months = 12) {
+  // Church-wide giving trends include donor-level source records internally.
+  // Finance/pastor-level access only — not merely reports.view.
+  if (!canSeeAggregateGiving(user)) {
+    throw forbidden("Church-wide giving reports require finance or pastor-level access.");
+  }
   const orgId = user.orgId;
   const n = Math.min(36, Math.max(1, Math.round(Number(months) || 12)));
   const now = new Date();

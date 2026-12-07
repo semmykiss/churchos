@@ -1,5 +1,5 @@
 import { db } from "@/server/db";
-import { can, canAny, moduleLevel, type ModuleKey, type SessionUser } from "@/server/permissions";
+import { can, canAny, canSeeAggregateGiving, moduleLevel, type ModuleKey, type SessionUser } from "@/server/permissions";
 import { badRequest, notFound } from "@/server/http";
 import { money, scopeGivingQuery } from "@/server/services/giving";
 import { getPersonDetail, listPeople } from "@/server/services/people";
@@ -486,12 +486,13 @@ export const AI_TOOLS: AiToolDef[] = [
   {
     name: "getGivingTrend",
     label: "Giving trend",
-    description: "Monthly giving totals for the last N months (default 6, max 36), plus YTD vs last year.",
+    description: "Monthly giving totals for the last N months (default 6, max 36), plus YTD vs last year. Finance/pastor-level access only.",
     argsSpec: '{ "months"?: 6 }',
     anyOf: ["reports.view"],
     module: "reports",
     run: async (args, ctx) => {
       if (!assertPerm(ctx, ["reports.view"])) return deniedResult("getGivingTrend");
+      if (!canSeeAggregateGiving(ctx.user)) return deniedResult("getGivingTrend");
       const months = Math.min(36, Math.max(1, Math.round(Number(args.months) || 6)));
       const rep = await givingReport(ctx.user, months);
       const series = rep.series.slice(-months);
@@ -680,7 +681,7 @@ export const AI_TOOLS: AiToolDef[] = [
   {
     name: "getLivePulse",
     label: "Live church pulse",
-    description: "A right-now snapshot across the app: latest Sunday attendance, first-time guests and follow-ups due, giving MTD vs budget, group health, asset condition and pending bookings, and upcoming events. Only sections your role can see are included.",
+    description: "A right-now snapshot across the app: latest Sunday attendance, first-time guests and follow-ups due, group health, asset condition and pending bookings, and upcoming events. Giving MTD vs budget appears only for finance/pastor-level roles. Only sections your role can see are included.",
     argsSpec: "{} — no arguments",
     anyOf: ["reports.view", "assets.view", "events.view"],
     module: ["reports", "assets", "events"],
@@ -698,14 +699,22 @@ export const AI_TOOLS: AiToolDef[] = [
             { label: "Latest Sunday", value: String(w.attendanceThisWeek) },
             { label: "First-time guests", value: String(w.firstTimeGuests.length) },
             { label: "Follow-ups due", value: String(w.followUpsPending) },
-            { label: "Giving MTD", value: fmtN(w.givingMtdCents) },
           );
           tableRows.push(
             ["Attendance", `latest week ${w.attendanceThisWeek} (previous ${w.attendanceLastWeek})`],
             ["Guests", `${w.firstTimeGuests.length} first-time · ${w.followUpsPending} follow-ups due`],
-            ["Giving", `${fmtN(w.givingMtdCents)} month-to-date${w.givingBudgetCents ? ` of ${fmtN(w.givingBudgetCents)} budget` : ""}`],
           );
-          sections.push("attendance, guests, giving");
+          sections.push("attendance and guests");
+          // Church-wide giving totals are finance/pastor-only (same gate as the
+          // dashboard and the This Week report). Never emit a zeroed figure.
+          if (canSeeAggregateGiving(ctx.user)) {
+            stats.push({ label: "Giving MTD", value: fmtN(w.givingMtdCents) });
+            tableRows.push([
+              "Giving",
+              `${fmtN(w.givingMtdCents)} month-to-date${w.givingBudgetCents ? ` of ${fmtN(w.givingBudgetCents)} budget` : ""}`,
+            ]);
+            sections.push("giving");
+          }
           const g = await groupsReport(ctx.user);
           stats.push({ label: "Active groups", value: String(g.groups.length) });
           tableRows.push(["Groups", `${g.groups.length} active · ${g.leaderless.length} without a leader · ${g.joinRequestsPending} join requests`]);

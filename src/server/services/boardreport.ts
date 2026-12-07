@@ -1,7 +1,7 @@
 import { db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { badRequest, forbidden, notFound } from "@/server/http";
-import { can, type SessionUser } from "@/server/permissions";
+import { can, canSeeAggregateGiving, type SessionUser } from "@/server/permissions";
 import { assertFeature } from "@/server/services/features";
 import { attendanceReport, givingReport, newPeopleReport } from "@/server/services/reports";
 import { reportPosition, reportFundBalances, reportActivities } from "@/server/services/accounting";
@@ -181,7 +181,7 @@ export async function gatherSnapshot(
   // requester already sees these aggregates through their normal access:
   // giving.view.all (finance/ledger view) or accounting.view (aggregate oversight).
   if (sections.includes("giving_summary")) {
-    if (can(user, "giving.view.all") || can(user, "accounting.view")) {
+    if (canSeeAggregateGiving(user)) {
       const months = Math.min(36, Math.max(3, Math.round((periodEnd.getTime() - periodStart.getTime()) / (30 * 86400000))));
       const [trend, funds] = await Promise.all([
         givingReport(user, months),
@@ -193,9 +193,9 @@ export async function gatherSnapshot(
         note: "Aggregate figures only — the board report never contains individual donor records.",
       };
       snapshot.scopeNotes.push(
-        can(user, "giving.view.all")
-          ? "Giving: aggregate totals included (requester holds giving.view.all)."
-          : "Giving: aggregate totals included via accounting aggregate access (requester does NOT hold giving.view.all — no individual records).",
+        canSeeAggregateGiving(user)
+          ? "Giving: aggregate totals included (requester holds finance/pastor-level giving access)."
+          : "Giving: aggregate totals omitted — requester does not hold finance/pastor-level giving access.",
       );
     } else {
       snapshot.scopeNotes.push("Giving: excluded — requester holds neither giving.view.all nor accounting.view.");

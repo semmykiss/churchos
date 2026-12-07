@@ -492,6 +492,23 @@ export function canAny(user: Pick<SessionUser, "permissions"> | null, required: 
   return required.some((r) => can(user, r));
 }
 
+/**
+ * Church-wide GIVING AGGREGATES (MTD totals, budget, fund summaries) are not
+ * part of "dashboard read" or "own giving". They are available to the finance
+ * office (giving.view.all / accounting.view) and to pastors for oversight —
+ * including owners/campus admins, whose matrix already grants full giving.
+ */
+export function canSeeAggregateGiving(user: Pick<SessionUser, "permissions" | "roleKeys" | "moduleAccess"> | null): boolean {
+  if (!user) return false;
+  // Accounting oversight, the full giving office (CREATE/DELETE rung, which is
+  // where giving.view.all actually lives in the matrix), and the Pastor role.
+  // A READ-only giver with the opt-in "pastor visibility" grant is NOT included:
+  // that grant is for individual records, not church-wide totals.
+  if (moduleLevel(user, "giving") >= 3) return true;
+  if (moduleLevel(user, "accounting") >= 2) return true;
+  return user.roleKeys.includes("pastor");
+}
+
 /** Effective module level for a session user (0 when absent → OFF). */
 export function moduleLevel(user: Pick<SessionUser, "moduleAccess"> | null, key: string): number {
   if (!user?.moduleAccess) return 0;

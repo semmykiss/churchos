@@ -51,6 +51,7 @@ interface ThisWeekReport {
   attendanceSameWeekLastYear: number | null;
   firstTimeGuests: FirstTimeGuest[];
   followUpsPending: number;
+  givingVisible: boolean;
   givingMtdCents: number;
   givingBudgetCents: number;
   givingLastMonthCents: number;

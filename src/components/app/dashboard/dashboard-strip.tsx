@@ -31,6 +31,8 @@ import { cn } from "@/lib/utils";
 export interface StripReport {
   attendanceThisWeek: number;
   attendanceLastWeek: number;
+  /** Church-wide giving totals only for finance/pastor-level access. */
+  givingVisible: boolean;
   givingMtdCents: number;
   givingBudgetCents: number;
   firstTimeGuests: unknown[];
@@ -97,7 +99,7 @@ export default function DashboardStrip({ report }: { report: StripReport }) {
   const givingQ = useApiQuery<{ series: { label: string; totalCents: number }[] }>(
     ["reports", "giving", range.months],
     `/reports/giving?months=${range.months}`,
-    { enabled: config.widgets!.includes("trends") },
+    { enabled: config.widgets!.includes("trends") && report.givingVisible !== false },
   );
 
   function go(module: string) {
@@ -173,7 +175,8 @@ export default function DashboardStrip({ report }: { report: StripReport }) {
         </div>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {config.widgets!.filter((w): w is Exclude<WidgetKey, "trends"> => w !== "trends").map((key) => {
+          {config.widgets!.filter((w): w is Exclude<WidgetKey, "trends"> =>
+            w !== "trends" && (report.givingVisible !== false || w !== "giving")).map((key) => {
             const card = cards[key];
             const Icon = card.icon;
             return (
@@ -196,7 +199,7 @@ export default function DashboardStrip({ report }: { report: StripReport }) {
         </div>
 
         {config.widgets!.includes("trends") ? (
-          <div className="mt-4 grid gap-4 border-t border-border pt-4 md:grid-cols-2">
+          <div className={cn("mt-4 grid gap-4 border-t border-border pt-4", report.givingVisible !== false && "md:grid-cols-2")}>
             <div>
               <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
                 <TrendingUp className="h-3.5 w-3.5" aria-hidden /> Attendance trend
@@ -222,6 +225,7 @@ export default function DashboardStrip({ report }: { report: StripReport }) {
                 )}
               </div>
             </div>
+            {report.givingVisible !== false ? (
             <div>
               <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
                 <HandCoins className="h-3.5 w-3.5" aria-hidden /> Giving trend
@@ -247,6 +251,7 @@ export default function DashboardStrip({ report }: { report: StripReport }) {
                 )}
               </div>
             </div>
+            ) : null}
             <button type="button" onClick={() => go("reports")} className="md:col-span-2 text-left text-xs font-medium text-primary underline decoration-dotted underline-offset-2">
               Open Reports for the full breakdown →
             </button>
@@ -261,7 +266,7 @@ export default function DashboardStrip({ report }: { report: StripReport }) {
             <DialogDescription>Choose the cards you see, their order, and the range used by trends.</DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            {ALL_WIDGETS.map((w, i) => {
+            {ALL_WIDGETS.filter((w) => report.givingVisible !== false || w.key !== "giving").map((w, i) => {
               const on = draft.widgets!.includes(w.key);
               const Icon = w.icon;
               const rank = draft.widgets!.indexOf(w.key);

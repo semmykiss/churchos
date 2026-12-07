@@ -9,8 +9,9 @@
  * number is computed by the same service that powers exports, and every
  * metric still has a published definition in the dictionary.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
+import type { SessionUser } from "@/lib/types";
 import { api } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/types";
 import { toast } from "sonner";
@@ -74,6 +75,7 @@ interface ThisWeekReport {
   attendanceLastWeek: number;
   firstTimeGuests: { id: string; name: string }[];
   followUpsPending: number;
+  givingVisible: boolean;
   givingMtdCents: number;
   givingBudgetCents: number | null;
   givingLastMonthCents: number;
@@ -309,8 +311,17 @@ const RAIL_GROUPS: { label: string; items: { key: string; label: string; icon: R
 ];
 const RAIL_FLAT = RAIL_GROUPS.flatMap((g) => g.items);
 
+/** Client mirror of canSeeAggregateGiving() — never show a tab the API will deny. */
+function canSeeGivingAggregates(user: SessionUser) {
+  return (user.moduleAccess?.giving ?? 0) >= 3
+    || (user.moduleAccess?.accounting ?? 0) >= 2
+    || user.roleKeys.includes("pastor");
+}
+
 export default function ReportsModule({ user }: ModuleProps) {
+  const givingAccess = canSeeGivingAggregates(user);
   const [tab, setTab] = useState("attendance");
+  useEffect(() => { if (!givingAccess && tab === "giving") setTab("attendance"); }, [givingAccess, tab]);
   const [periods, setPeriods] = useState<Record<string, PeriodValue>>(DEFAULT_PERIOD);
   const [emailOpen, setEmailOpen] = useState(false);
   const [emailTo, setEmailTo] = useState("");
@@ -364,11 +375,11 @@ export default function ReportsModule({ user }: ModuleProps) {
           value: tw.attendanceThisWeek.toLocaleString(),
           sub: attDelta == null ? "No previous week" : `${attDelta >= 0 ? "+" : ""}${attDelta.toFixed(1)}% vs last week`,
         },
-        {
+        ...(givingAccess && tw.givingVisible !== false ? [{
           key: "giving", label: "Giving MTD", icon: Coins, tone: "text-success",
           value: fmtMoney(tw.givingMtdCents),
           sub: budgetPct != null ? `${budgetPct}% of monthly budget` : `vs ${fmtMoney(tw.givingLastMonthCents)} last month`,
-        },
+        }] : []),
         {
           key: "new-people", label: "Follow-ups due", icon: UserPlus, tone: "text-warning",
           value: tw.followUpsPending.toLocaleString(),
@@ -490,7 +501,7 @@ export default function ReportsModule({ user }: ModuleProps) {
                   {group.label}
                 </p>
                 <ul className="space-y-0.5">
-                  {group.items.map((item) => {
+                  {group.items.filter((item) => givingAccess || item.key !== "giving").map((item) => {
                     const Icon = item.icon;
                     const active = tab === item.key;
                     return (
@@ -521,7 +532,7 @@ export default function ReportsModule({ user }: ModuleProps) {
         <div className="min-w-0 flex-1">
           {/* Section chips (mobile / tablet) */}
           <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 xl:hidden" role="group" aria-label="Report sections">
-            {RAIL_FLAT.map((item) => {
+            {RAIL_FLAT.filter((item) => givingAccess || item.key !== "giving").map((item) => {
               const Icon = item.icon;
               const active = tab === item.key;
               return (
@@ -546,7 +557,7 @@ export default function ReportsModule({ user }: ModuleProps) {
           <Tabs value={tab} onValueChange={setTab} className="min-h-0">
             <TabsList aria-label="Report sections" className="sr-only">
               <TabsTrigger value="attendance">Attendance</TabsTrigger>
-              <TabsTrigger value="giving">Giving</TabsTrigger>
+              {givingAccess ? <TabsTrigger value="giving">Giving</TabsTrigger> : null}
               <TabsTrigger value="groups">Groups</TabsTrigger>
               <TabsTrigger value="volunteers">Volunteers</TabsTrigger>
               <TabsTrigger value="new-people">New people</TabsTrigger>
@@ -601,9 +612,11 @@ export default function ReportsModule({ user }: ModuleProps) {
             <TabsContent value="attendance" className="mt-4 outline-none">
               <AttendanceTab period={period} />
             </TabsContent>
-            <TabsContent value="giving" className="mt-4 outline-none">
-              <GivingTab period={period} />
-            </TabsContent>
+            {givingAccess ? (
+              <TabsContent value="giving" className="mt-4 outline-none">
+                <GivingTab period={period} />
+              </TabsContent>
+            ) : null}
             <TabsContent value="groups" className="mt-4 outline-none">
               <GroupsTab />
             </TabsContent>
