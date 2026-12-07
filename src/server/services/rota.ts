@@ -457,7 +457,12 @@ export interface SlotExplanation {
 }
 
 /** Ground truth for the AI explanation tools — every string derives from real constraint data. */
-export async function explainSlot(orgId: string, eventId: string, roleId: string): Promise<SlotExplanation> {
+export async function explainSlot(user: SessionUser, eventId: string, roleId: string): Promise<SlotExplanation> {
+  // Defense-in-depth: this explanation names other volunteers and their
+  // availability reasons, so the service re-checks the manager gate itself.
+  await assertRotaManage(user);
+  await assertFeature(user.orgId, "featureServingAi");
+  const orgId = user.orgId;
   const event = await db.event.findFirst({ where: { id: eventId, orgId }, include: { assignments: { include: { role: true } } } });
   if (!event) throw notFound("Event not found.");
   const role = await db.volunteerRole.findFirst({ where: { id: roleId, orgId } });

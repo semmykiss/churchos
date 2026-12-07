@@ -155,7 +155,10 @@ export async function getCase(user: SessionUser, id: string, meta: { ip?: string
 
   // pastors-tier notes require the owner role; everyone else gets an empty set
   const notesVisible = c.confidentialityTier !== "pastors" || user.roleKeys.includes("owner");
-  const notes = notesVisible ? c.notes : [];
+  // A note can be more restricted than its case (e.g. case_team or pastors
+  // visibility inside a staff case). Filter by the viewer's actual care tiers
+  // so neither the API nor Shepherd AI can return a note above their access.
+  const notes = (notesVisible ? c.notes : []).filter((n) => vis.tiers.includes(n.visibility));
   if (notesVisible && c.confidentialityTier === "pastors") {
     await audit({
       orgId: user.orgId, actor: user, action: "care.note.read", entityType: "care_case", entityId: c.id,
@@ -170,7 +173,7 @@ export async function getCase(user: SessionUser, id: string, meta: { ip?: string
       id: n.id, authorName: n.authorName, kind: n.kind, body: n.body, visibility: n.visibility, occurredAt: n.occurredAt,
     })),
     notesVisible,
-    timeline: (notesVisible ? c.notes : []).map((n) => ({
+    timeline: notes.map((n) => ({
       at: n.occurredAt,
       kind: n.kind,
       authorName: n.authorName,

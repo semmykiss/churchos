@@ -1672,7 +1672,7 @@ export const AI_TOOLS: AiToolDef[] = [
       const eventId = String(args.eventId ?? "");
       const roleId = String(args.roleId ?? "");
       if (!eventId || !roleId) throw badRequest("eventId and roleId are required.");
-      const x = await rota.explainSlot(ctx.user.orgId, eventId, roleId);
+      const x = await rota.explainSlot(ctx.user, eventId, roleId);
       const rows: (string | number)[][] = x.chosen
         ? [[x.chosen.name ?? "chosen", `last served ${x.chosen.daysSinceLastServed ?? "never"}, ${x.chosen.servesLast90 ?? 0}× in 90d, ${x.chosen.servesThisMonth ?? 0}/${x.chosen.maxTimesPerMonth ?? 0} this month`], ...(x.exclusions ?? []).map((e) => [e.name ?? "—", e.reason ?? "—"])]
         : (x.exclusions ?? []).map((e) => [e.name ?? "—", e.reason ?? "—"]);

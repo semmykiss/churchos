@@ -97,13 +97,38 @@ export async function listConversations(user: SessionUser) {
   };
 }
 
-export async function listMessages(user: SessionUser, conversationId: string) {
-  await ownConversation(user, conversationId);
-  const items = await db.aiMessage.findMany({
+/**
+ * Re-filter stored turns against the CURRENT permissions. RBAC can change after
+ * a tool ran (role downgrade, module switched off) — old tool rows and the
+ * assistant answers built from them must not remain readable or re-enter the
+ * prompt. A turn is "tainted" if any tool it used is no longer in the user's
+ * catalog; that turn's assistant reply and tool rows are omitted entirely.
+ */
+async function aiMessagesScoped(user: SessionUser, conversationId: string) {
+  const allowed = new Set(filterToolsFor(user).map((t) => t.name));
+  const rows = await db.aiMessage.findMany({
     where: { conversationId },
     orderBy: { createdAt: "asc" },
     take: 500,
   });
+  let tainted = false;
+  let stale = false;
+  const out: typeof rows = [];
+  for (const m of rows) {
+    if (m.role === "user") { tainted = false; out.push(m); continue; }
+    if (m.role === "tool") {
+      if (!allowed.has(m.toolName ?? "")) { tainted = true; stale = true; }
+      else if (!tainted) out.push(m);
+      continue;
+    }
+    if (!tainted && m.content.trim() && m.content !== LLM_UNAVAILABLE_FALLBACK) out.push(m);
+  }
+  return { rows: out, stale };
+}
+
+export async function listMessages(user: SessionUser, conversationId: string) {
+  await ownConversation(user, conversationId);
+  const { rows: items } = await aiMessagesScoped(user, conversationId);
   return {
     items: items.map((m) => ({
       id: m.id,
@@ -256,7 +281,13 @@ export async function runTurn({ user, conversationId, content, context, ip, user
   // so it never includes the message we're about to answer. (Previously history
   // was loaded twice per turn AND the current user text was appended again in
   // the final prompt — a duplication bug that also wasted prompt tokens.)
-  const history = await loadNarrativeHistory(conversationId);
+  // Scoped to CURRENT permissions — never replay data from a turn whose tools
+  // the user can no longer call.
+  const scoped = await aiMessagesScoped(user, conversationId);
+  const history = scoped.rows
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .slice(-HISTORY_WINDOW)
+    .map((m) => ({ role: m.role, content: m.content }));
 
   // 0) persist the user message
   const userMsg = await db.aiMessage.create({
@@ -371,7 +402,9 @@ export async function runTurn({ user, conversationId, content, context, ip, user
 
   const contextBlocks: string[] = [];
   if (screen) contextBlocks.push(screen);
-  if (convo?.contextSummary) contextBlocks.push(`Summary of earlier turns in this conversation:\n${convo.contextSummary}`);
+  // A summary written when the user had broader access can contain data they
+  // can no longer see — skip it entirely once any historical tool is now denied.
+  if (convo?.contextSummary && !scoped.stale) contextBlocks.push(`Summary of earlier turns in this conversation:\n${convo.contextSummary}`);
   if (toolResults.length) {
     contextBlocks.push(
       "TOOL RESULTS (live, permission-filtered data for THIS user — ground every number here):\n" +
@@ -429,20 +462,6 @@ export async function runTurn({ user, conversationId, content, context, ip, user
     void rollContextSummary(conversationId); // best-effort, async
     emit({ type: "done", messageId: finalRow.id, assistantMarkerId: assistantMsgId });
   }
-}
-
-/** Narrative history for the LLM (user/assistant rows only, windowed).
- *  Error/fallback replies are excluded — a "service unavailable" string must
- *  never become assistant context on later turns. */
-async function loadNarrativeHistory(conversationId: string): Promise<{ role: string; content: string }[]> {
-  const rows = await db.aiMessage.findMany({
-    where: { conversationId, role: { in: ["user", "assistant"] } },
-    orderBy: { createdAt: "asc" },
-  });
-  return rows
-    .slice(-HISTORY_WINDOW)
-    .filter((m) => m.content.trim().length > 0 && m.content !== LLM_UNAVAILABLE_FALLBACK)
-    .map((m) => ({ role: m.role, content: m.content }));
 }
 
 // ── compliance review surfaces (care.view / audit.view holders) ─────────────

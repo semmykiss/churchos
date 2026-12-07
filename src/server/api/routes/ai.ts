@@ -14,6 +14,7 @@ import {
   infoFor,
   aiHealthFor,
   type StreamEvent,
+  ownConversation,
 } from "@/server/services/ai/orchestrator";
 
 /**
@@ -69,6 +70,9 @@ export function registerAiRoutes() {
     handler: async ({ user, params, body, ip, userAgent }) => {
       const content = typeof body?.content === "string" ? body.content : "";
       if (!content.trim()) throw badRequest("Message cannot be empty.");
+      // Check ownership BEFORE opening the SSE stream so a cross-user POST gets
+      // a real 404 instead of a 200 stream carrying only an error event.
+      await ownConversation(user!, params.id);
       const encoder = new TextEncoder();
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
