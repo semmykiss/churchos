@@ -95,24 +95,24 @@ export function registerPartnerRoutes() {
       // 1) IP+e-mail lockout — checked FIRST, returned with the SAME body shape
       //    as the account lock, for known and unknown addresses alike (no
       //    enumeration). No DB access happens while a bucket is locked.
-      const lockSecs = ipEmailLockRemaining(ip, email);
+      const lockSecs = await ipEmailLockRemaining(ip, email);
       if (lockSecs > 0) return lockedResponse(lockSecs);
       // 2) IP failure-rate burst guard — counts FAILURES only; successful
       //    sign-ins never consume budget (partner-login-guard.ts).
-      if (ipFailureRateExceeded(ip)) {
+      if (await ipFailureRateExceeded(ip)) {
         return jsonOk({ error: "rate_limited", message: "Too many sign-in attempts. Try again shortly." }, { status: 429 });
       }
 
       const result = await partnerLogin(email, password, { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined });
       if (result.ok && result.sessionId) {
-        clearLoginFailures(ip, email); // success clears the bucket — failure debt never outlives a real sign-in
+        await clearLoginFailures(ip, email); // success clears the bucket — failure debt never outlives a real sign-in
         return jsonWithCookies({ partner: result.partner }, [partnerCookie(result.sessionId, ctx.req)]);
       }
       if (!result.ok && result.error === "locked") {
         return lockedResponse(result.retryAfterSeconds ?? 0);
       }
       // Credential failure — recorded BEFORE responding (buckets count failures only).
-      recordLoginFailure(ip, email);
+      await recordLoginFailure(ip, email);
       // Generic message — never reveal whether the email or the password failed.
       return jsonOk({ error: "invalid_credentials", message: "Invalid email or password." }, { status: 401 });
     },

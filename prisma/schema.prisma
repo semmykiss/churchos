@@ -1153,6 +1153,18 @@ model RateLimitHit {
   @@index([createdAt])
 }
 
+/// Distributed partner-console brute-force state (failure-only counters with
+/// exponential-backoff lockouts). Keys are prefixed "ip:" / "email:".
+model PartnerLoginThreat {
+  key         String    @id
+  /// JSON array of failure timestamps (epoch ms) inside the sliding window.
+  fails       String    @default("[]")
+  lockedUntil DateTime?
+  violations  Int       @default(0)
+  lastLockAt  DateTime?
+  updatedAt   DateTime  @updatedAt
+}
+
 model ImportJob {
   id          String    @id @default(cuid())
   orgId       String

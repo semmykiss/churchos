@@ -9,87 +9,96 @@
  * 2. IP+e-mail lockout with exponential backoff — applies identically to
  *    KNOWN and UNKNOWN addresses, so the lock transition cannot be used to
  *    enumerate accounts (same 429 body shape as the account lock in
- *    partner-auth.ts). A real partner is never locked out indefinitely:
- *    locks are time-bounded, backoff decays after 24h, a successful sign-in
- *    clears the bucket, and the account-level lock (15 min, success-reset) is
- *    an independent second layer that the attacker's IP cannot extend.
+ *    partner-auth.ts). Locks are time-bounded, backoff decays after 24h, and a
+ *    successful sign-in clears the failure debt.
  *
- * Single-process limitation (documented): both structures are in-memory Maps
- * bounded to 5 000 keys with oldest-entry pruning. Correct for this
- * single-node deployment; a multi-node production deployment MUST move them
- * to a shared store (Redis or a DB-backed counter) or limits are enforced
- * per node only.
+ * State lives in the shared database (PartnerLoginThreat), so limits survive
+ * restarts and apply to every server instance. Writes happen in a transaction
+ * so concurrent failures cannot lose increments or reset a lock.
  */
+import { db } from "@/server/db";
 
-const FAILURE_WINDOW_MS = 60_000; // sliding window for the IP failure rate
-const IP_FAILURE_MAX = 20; // failed logins per IP per window (successes excluded)
-const EMAIL_FAIL_THRESHOLD = 8; // failures before an IP+e-mail bucket locks
-const EMAIL_FAIL_WINDOW_MS = 15 * 60_000; // failures older than this are forgotten
-const BASE_LOCK_MS = 15 * 60_000; // first lockout — matches the account lock
-const MAX_LOCK_MS = 6 * 3_600_000; // exponential backoff ceiling
-const VIOLATION_DECAY_MS = 24 * 3_600_000; // backoff resets a day after the last lock
-const MAP_MAX = 5_000; // bound both maps — unbounded keys are a memory-DoS vector
+const FAILURE_WINDOW_MS = 60_000;
+const IP_FAILURE_MAX = 20;
+const EMAIL_FAIL_THRESHOLD = 8;
+const EMAIL_FAIL_WINDOW_MS = 15 * 60_000;
+const BASE_LOCK_MS = 15 * 60_000;
+const MAX_LOCK_MS = 6 * 3_600_000;
+const VIOLATION_DECAY_MS = 24 * 3_600_000;
 
-interface LoginBucket {
-  fails: number[];
-  lockedUntil: number;
-  violations: number;
-  lastLockAt: number;
-}
+const ipKey = (ip: string) => `ip:${ip}`;
+const emailKey = (ip: string, email: string) => `email:${ip}|${email.toLowerCase()}`;
 
-const emailBuckets = new Map<string, LoginBucket>();
-const ipFails = new Map<string, number[]>();
-
-/** Prune the oldest ~1000 entries (Map preserves insertion order). */
-function prune(map: Map<string, unknown>): void {
-  if (map.size <= MAP_MAX) return;
-  let n = 1000;
-  for (const key of map.keys()) {
-    if (n-- <= 0) break;
-    map.delete(key);
+function parseFails(raw: string | null | undefined): number[] {
+  try {
+    const value = JSON.parse(raw ?? "[]");
+    return Array.isArray(value) ? value.filter((n) => typeof n === "number") : [];
+  } catch {
+    return [];
   }
 }
 
 /** Seconds until the IP+e-mail bucket unlocks (0 = not locked). */
-export function ipEmailLockRemaining(ip: string, email: string): number {
-  const b = emailBuckets.get(`${ip}|${email}`);
-  if (!b || b.lockedUntil <= Date.now()) return 0;
-  return Math.ceil((b.lockedUntil - Date.now()) / 1000);
+export async function ipEmailLockRemaining(ip: string, email: string): Promise<number> {
+  const row = await db.partnerLoginThreat.findUnique({ where: { key: emailKey(ip, email) }, select: { lockedUntil: true } });
+  if (!row?.lockedUntil || row.lockedUntil.getTime() <= Date.now()) return 0;
+  return Math.ceil((row.lockedUntil.getTime() - Date.now()) / 1000);
 }
 
 /** True when this IP has burned its failure budget (failures only). */
-export function ipFailureRateExceeded(ip: string): boolean {
+export async function ipFailureRateExceeded(ip: string): Promise<boolean> {
+  const row = await db.partnerLoginThreat.findUnique({ where: { key: ipKey(ip) }, select: { fails: true } });
   const now = Date.now();
-  const hits = (ipFails.get(ip) ?? []).filter((t) => now - t < FAILURE_WINDOW_MS);
+  const hits = parseFails(row?.fails).filter((t) => now - t < FAILURE_WINDOW_MS);
   return hits.length >= IP_FAILURE_MAX;
 }
 
 /** Record ONE failed credential attempt (401 outcome). */
-export function recordLoginFailure(ip: string, email: string): void {
+export async function recordLoginFailure(ip: string, email: string): Promise<void> {
   const now = Date.now();
+  const ipK = ipKey(ip);
+  const emK = emailKey(ip, email);
+  await db.$transaction(async (tx) => {
+    const [ipRow, emRow] = await Promise.all([
+      tx.partnerLoginThreat.findUnique({ where: { key: ipK }, select: { fails: true } }),
+      tx.partnerLoginThreat.findUnique({ where: { key: emK } }),
+    ]);
+    const ipFails = parseFails(ipRow?.fails).filter((t) => now - t < FAILURE_WINDOW_MS);
+    ipFails.push(now);
+    await tx.partnerLoginThreat.upsert({
+      where: { key: ipK },
+      create: { key: ipK, fails: JSON.stringify(ipFails) },
+      update: { fails: JSON.stringify(ipFails) },
+    });
 
-  const ipHits = (ipFails.get(ip) ?? []).filter((t) => now - t < FAILURE_WINDOW_MS);
-  ipHits.push(now);
-  ipFails.set(ip, ipHits);
-  prune(ipFails);
-
-  const key = `${ip}|${email}`;
-  const b = emailBuckets.get(key) ?? { fails: [], lockedUntil: 0, violations: 0, lastLockAt: 0 };
-  b.fails = b.fails.filter((t) => now - t < EMAIL_FAIL_WINDOW_MS);
-  b.fails.push(now);
-  if (b.fails.length >= EMAIL_FAIL_THRESHOLD) {
-    if (now - b.lastLockAt > VIOLATION_DECAY_MS) b.violations = 0;
-    b.violations += 1;
-    const lockMs = Math.min(BASE_LOCK_MS * 2 ** (b.violations - 1), MAX_LOCK_MS);
-    b.lockedUntil = now + lockMs;
-    b.lastLockAt = now;
-    b.fails = [];
-  }
-  emailBuckets.set(key, b);
-  prune(emailBuckets);
+    let fails = parseFails(emRow?.fails).filter((t) => now - t < EMAIL_FAIL_WINDOW_MS);
+    fails.push(now);
+    let violations = emRow?.violations ?? 0;
+    let lockedUntil = emRow?.lockedUntil ?? null;
+    let lastLockAt = emRow?.lastLockAt?.getTime() ?? 0;
+    if (fails.length >= EMAIL_FAIL_THRESHOLD) {
+      if (now - lastLockAt > VIOLATION_DECAY_MS) violations = 0;
+      violations += 1;
+      const lockMs = Math.min(BASE_LOCK_MS * 2 ** (violations - 1), MAX_LOCK_MS);
+      lockedUntil = new Date(now + lockMs);
+      lastLockAt = now;
+      fails = []; // reset the window after each lock
+    }
+    await tx.partnerLoginThreat.upsert({
+      where: { key: emK },
+      create: {
+        key: emK, fails: JSON.stringify(fails), violations,
+        lockedUntil, lastLockAt: lastLockAt ? new Date(lastLockAt) : null,
+      },
+      update: {
+        fails: JSON.stringify(fails), violations,
+        lockedUntil, lastLockAt: lastLockAt ? new Date(lastLockAt) : null,
+      },
+    });
+  });
 }
 
 /** Clear the IP+e-mail bucket after a successful sign-in. */
-export function clearLoginFailures(ip: string, email: string): void {
-  emailBuckets.delete(`${ip}|${email}`);
+export async function clearLoginFailures(ip: string, email: string): Promise<void> {
+  await db.partnerLoginThreat.deleteMany({ where: { key: emailKey(ip, email) } });
 }

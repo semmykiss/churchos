@@ -4,7 +4,7 @@ import { audit } from "@/server/audit";
 import type { SessionUser } from "@/server/permissions";
 import { listPeopleV2 } from "@/server/services/people";
 import { activeDefinitions } from "@/server/services/people-custom-fields";
-import * as XLSX from "xlsx";
+import ExcelJS from "exceljs";
 
 /**
  * People CRM Phase 7 — scoped people export (CSV/XLSX).
@@ -157,13 +157,15 @@ export async function exportPeopleV2(
     mime = "text/csv; charset=utf-8";
     filename = `people-export-${stamp}.csv`;
   } else {
-    const aoa: (string | number)[][] = [cols.map((c) => c.label)];
-    for (const p of rows) aoa.push(cols.map((c) => String(cellFor(p, c) ?? "")));
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = cols.map((c) => ({ wch: Math.max(12, Math.min(42, c.label.length + 6)) }));
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "People");
-    content = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+    // ExcelJS is already the workbook engine used by report exports — keep a
+    // single, maintained XLSX implementation instead of the stale xlsx package.
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("People");
+    ws.addRow(cols.map((c) => c.label));
+    for (const p of rows) ws.addRow(cols.map((c) => String(cellFor(p, c) ?? "")));
+    cols.forEach((c, i) => { ws.getColumn(i + 1).width = Math.max(12, Math.min(42, c.label.length + 6)); });
+    ws.getRow(1).font = { bold: true };
+    content = Buffer.from(await wb.xlsx.writeBuffer());
     mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     filename = `people-export-${stamp}.xlsx`;
   }

@@ -914,6 +914,16 @@ CREATE TABLE "RateLimitHit" (
 );
 
 -- CreateTable
+CREATE TABLE "PartnerLoginThreat" (
+    "key" TEXT NOT NULL PRIMARY KEY,
+    "fails" TEXT NOT NULL DEFAULT '[]',
+    "lockedUntil" DATETIME,
+    "violations" INTEGER NOT NULL DEFAULT 0,
+    "lastLockAt" DATETIME,
+    "updatedAt" DATETIME NOT NULL
+);
+
+-- CreateTable
 CREATE TABLE "ImportJob" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "orgId" TEXT NOT NULL,
