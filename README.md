@@ -94,6 +94,46 @@ bun scripts/create-partner-user.ts
 
 ---
 
+## Deploy to Vercel (production)
+
+The local build uses SQLite; production uses **Postgres**. Vercel builds with
+`prisma/schema.postgres.prisma` (`vercel.json`), and all sessions, RBAC state and
+AI history live in the database, so sign-in survives redeploys.
+
+1. **Create a Postgres database** (Vercel Marketplace Neon/Supabase, or any
+   external provider) and get its **pooled** connection string.
+2. **Authenticate and link** the repo:
+   ```bash
+   vercel login
+   vercel link
+   ```
+3. **Set the database URL** (never commit it):
+   ```bash
+   vercel env add DATABASE_URL production --force --sensitive
+   # paste the postgres://... connection string when prompted
+   ```
+4. **Create the production tables once** (from this machine, using the same URL):
+   ```bash
+   DATABASE_URL="postgresql://..." npx prisma db push --schema prisma/schema.postgres.prisma --accept-data-loss
+   ```
+5. **Push app secrets** from local `.env` plus generated signing keys (values are
+   piped to the CLI and never printed):
+   ```bash
+   node scripts/vercel-env-push.cjs --app-url https://your-deployment.vercel.app
+   ```
+   This sets LiveKit, Shepherd AI, `AUTH_SECRET`, `CHMS_ENCRYPTION_KEY`,
+   `FILE_SIGNING_SECRET`, `CAMPAIGN_TOKEN_SECRET`, `CRON_SECRET` and the app URLs.
+   It deliberately does **not** push the local SQLite `DATABASE_URL`.
+6. `git push origin main` (Vercel auto-deploys) or `vercel --prod`.
+7. **Create the owner account** through the app's *Sign up* flow. Demo seeding is
+   disabled in production unless `CHMS_SEED_DEMO=true` is set before the first
+   deploy (not recommended — those passwords are public in this README).
+
+Shepherd AI and LiveKit need no extra code config: they read the pushed env
+vars. The AI provider is checked at `/api/v1/ai/health` (requires `ai.admin`).
+
+---
+
 ## Architecture — backend separated from frontend
 
 ```

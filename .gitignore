@@ -80,3 +80,4 @@ backup/
 /seat-*.json
 /seat-*.txt
 /.verify/
+/.vercel-secrets.local.json
