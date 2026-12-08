@@ -500,7 +500,8 @@ export default function LoginScreen({
               Re-enable by restoring the line above and the ThemeSwitcher import. */}
         </div>
 
-        {/* Demo accounts — local build convenience, collapsed by default */}
+        {/* Demo accounts — hidden in deployments that set NEXT_PUBLIC_DEMO_MODE=false */}
+        {process.env.NEXT_PUBLIC_DEMO_MODE !== "false" ? (
         <div className="mt-4 rounded-2xl border bg-surface/80 shadow-xs backdrop-blur">
           <button
             type="button"
@@ -530,6 +531,7 @@ export default function LoginScreen({
             </div>
           ) : null}
         </div>
+        ) : null}
       </div>
     </div>
   );
