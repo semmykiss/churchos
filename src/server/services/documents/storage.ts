@@ -128,15 +128,81 @@ const s3Driver: StorageDriver = {
   },
 };
 
+// ── Vercel Blob driver (private store, REST API — zero dependencies) ────────
+// BLOB_READ_WRITE_TOKEN is injected automatically when a Blob store is
+// connected to the Vercel project. Keys stay opaque pathnames so local and
+// remote drivers are interchangeable (no URLs stored in the database).
+
+const BLOB_TOKEN = process.env.BLOB_READ_WRITE_TOKEN ?? "";
+function blobStoreId(): string {
+  // vercel_blob_rw_<storeId>_<secret>
+  return BLOB_TOKEN.split("_")[2] ?? "";
+}
+const blobConfigured = Boolean(BLOB_TOKEN && blobStoreId());
+const BLOB_API = "https://vercel.com/api/blob";
+const BLOB_API_VERSION = "13";
+
+function blobHeaders(): Record<string, string> {
+  return {
+    authorization: `Bearer ${BLOB_TOKEN}`,
+    "x-api-version": BLOB_API_VERSION,
+    "x-vercel-blob-store-id": blobStoreId(),
+  };
+}
+
+function blobUrl(key: string): string {
+  return `https://${blobStoreId()}.private.blob.vercel-storage.com/${key}`;
+}
+
+const blobDriver: StorageDriver = {
+  name: "blob",
+  async put(key, data, contentType) {
+    const params = new URLSearchParams({ pathname: key });
+    const res = await fetch(`${BLOB_API}/?${params.toString()}`, {
+      method: "PUT",
+      headers: {
+        ...blobHeaders(),
+        "x-vercel-blob-access": "private",
+        ...(contentType ? { "x-content-type": contentType } : {}),
+      },
+      body: new Uint8Array(data),
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "");
+      throw new Error(`Blob put failed (${res.status}) for ${key}: ${detail.slice(0, 200)}`);
+    }
+  },
+  async get(key) {
+    const res = await fetch(blobUrl(key), {
+      method: "GET",
+      headers: blobHeaders(),
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`Blob get failed (${res.status}) for ${key}`);
+    return Buffer.from(await res.arrayBuffer());
+  },
+  async remove(key) {
+    const res = await fetch(`${BLOB_API}/delete`, {
+      method: "POST",
+      headers: { ...blobHeaders(), "content-type": "application/json" },
+      body: JSON.stringify({ urls: [blobUrl(key)] }),
+      cache: "no-store",
+    });
+    if (!res.ok && res.status !== 404) throw new Error(`Blob delete failed (${res.status}) for ${key}`);
+  },
+};
+
 // ── selection ────────────────────────────────────────────────────────────────
 
 function selectDriver(): StorageDriver {
+  if (blobConfigured) return blobDriver;
   if (s3Configured) return s3Driver;
   return localDriver;
 }
 
 export const storage: StorageDriver = selectDriver();
-export const storageIsRemote = s3Configured;
+export const storageIsRemote = blobConfigured || s3Configured;
 
 /** Build a storage key: documents/{orgId}/{random16}.{ext} — opaque, no PII. */
 export function documentStorageKey(orgId: string, ext: string): string {

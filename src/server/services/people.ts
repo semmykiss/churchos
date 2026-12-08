@@ -27,8 +27,7 @@ import {
   validateCustomValues,
 } from "@/server/services/people-custom-fields";
 import { normalizeConsentInputs } from "@/server/services/people-consents";
-import fs from "node:fs";
-import path from "node:path";
+import { storage } from "@/server/services/documents/storage";
 import { randomUUID } from "node:crypto";
 
 /**
@@ -1329,22 +1328,23 @@ export async function removePersonFromGroup(user: SessionUser, personId: string,
   return { ok: true };
 }
 
-// ═════════════════════ PHOTO UPLOAD (local, DB-backed) ══════════════════════
-// The client downscales to ≤256px and PATCHes a base64 data URL. Files are
-// written to db/uploads (local disk, git-ignored) and indexed in FileRecord;
-// photoUrl points at /api/v1/files/:id served by the files route.
+// ═════════════════════ PHOTO UPLOAD (storage-backed) ════════════════════════
+// The client downscales to ≤256px and PATCHes a base64 data URL. Bytes go
+// through the shared storage driver (local disk in dev, Vercel Blob/S3 on
+// ephemeral hosts) and are indexed in FileRecord; photoUrl points at
+// /api/v1/files/:id served by the files route.
 
 const PHOTO_MAX_BYTES = 512 * 1024;
 const PHOTO_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
-
-function uploadsDir(): string {
-  return path.join(process.cwd(), "db", "uploads");
-}
 
 async function retirePreviousPhoto(orgId: string, photoUrl: string | null) {
   if (!photoUrl?.startsWith("/api/v1/files/")) return;
   const fileId = photoUrl.split("/").pop();
   if (!fileId) return;
+  const previous = await db.fileRecord.findFirst({
+    where: { id: fileId, orgId }, select: { storageKey: true },
+  }).catch(() => null);
+  if (previous?.storageKey) await storage.remove(previous.storageKey).catch(() => {});
   await db.fileRecord.updateMany({ where: { id: fileId, orgId }, data: { deletedAt: new Date() } }).catch(() => {});
 }
 
@@ -1373,10 +1373,8 @@ export async function setPersonPhoto(user: SessionUser, personId: string, input:
   if (buf.length === 0) throw badRequest("Photo is empty.");
   if (buf.length > PHOTO_MAX_BYTES) throw badRequest("Photo is too large (max 512 KB). Pick a smaller image.");
 
-  const dir = uploadsDir();
-  await fs.promises.mkdir(dir, { recursive: true });
-  const storageKey = `photo-${randomUUID()}.${PHOTO_EXT[contentType]}`;
-  await fs.promises.writeFile(path.join(dir, storageKey), buf);
+  const storageKey = `photos/${user.orgId}/photo-${randomUUID()}.${PHOTO_EXT[contentType]}`;
+  await storage.put(storageKey, buf, contentType);
   const rec = await db.fileRecord.create({
     data: {
       orgId: user.orgId, ownerType: "person", ownerId: personId, kind: "photo",
@@ -1401,7 +1399,7 @@ export async function servePersonPhoto(user: SessionUser, fileId: string): Promi
   if (!rec) throw notFound("File not found.");
   let buf: Buffer;
   try {
-    buf = await fs.promises.readFile(path.join(uploadsDir(), rec.storageKey));
+    buf = await storage.get(rec.storageKey);
   } catch {
     throw notFound("File content is missing.");
   }
