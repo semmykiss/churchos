@@ -136,7 +136,7 @@ const s3Driver: StorageDriver = {
 const BLOB_TOKEN = process.env.BLOB_READ_WRITE_TOKEN ?? "";
 function blobStoreId(): string {
   // vercel_blob_rw_<storeId>_<secret>
-  return BLOB_TOKEN.split("_")[2] ?? "";
+  return BLOB_TOKEN.split("_")[3] ?? "";
 }
 const blobConfigured = Boolean(BLOB_TOKEN && blobStoreId());
 const BLOB_API = "https://vercel.com/api/blob";
