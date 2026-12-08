@@ -114,6 +114,16 @@ function matrixAllows(user: SessionUser, module: AiToolDef["module"]): boolean {
   return mods.some((m) => moduleLevel(user, m) >= 1);
 }
 
+/**
+ * Shepherd holds people-directory lookups to a stricter bar than a plain
+ * people.view nav permission: only staff (people.edit) may ask about another
+ * member. Everyone else gets their own record only — opt-in directory privacy
+ * in the People module does not become an AI data-export permission.
+ */
+function canLookUpOtherPeople(user: SessionUser): boolean {
+  return can(user, "people.edit");
+}
+
 function deniedResult(toolName: string): AiToolResult {
   return {
     ok: false,
@@ -230,6 +240,9 @@ export const AI_TOOLS: AiToolDef[] = [
       if (!assertPerm(ctx, ["people.view"])) return deniedResult("getPersonProfile");
       const personId = String(args.personId ?? "").trim();
       if (!personId) throw badRequest("personId is required.");
+      // Directory detail about another member is a staff capability in
+      // Shepherd, even when the People nav is merely READ for this role.
+      if (personId !== ctx.user.personId && !canLookUpOtherPeople(ctx.user)) return deniedResult("getPersonProfile");
       const detail = await getPersonDetail(ctx.user, personId);
       const p = detail.person;
       // data minimization: only directory-level fields enter model context
@@ -250,7 +263,7 @@ export const AI_TOOLS: AiToolDef[] = [
     name: "searchPeople",
     label: "Find people",
     description:
-      "Search the church directory by name, email or phone fragment (e.g. \"Aisha\", \"0803…\", \"aisha@…\"). Returns the matching people with their personId — chain to getPersonProfile when the user wants deeper info. Contact fields are automatically masked per the viewer's permissions and each person's privacy settings.",
+      "Search the church directory by name, email or phone fragment (e.g. \"Aisha\", \"0803…\", \"aisha@…\"). Staff roles see matches with contact fields masked per privacy; non-staff roles can only find their own record. Chain to getPersonProfile for deeper info (staff only).",
     argsSpec: '{ "query": "<name / email / phone fragment>" } — required, min 2 chars',
     anyOf: ["people.view"],
     module: "people",
@@ -258,22 +271,33 @@ export const AI_TOOLS: AiToolDef[] = [
       if (!assertPerm(ctx, ["people.view"])) return deniedResult("searchPeople");
       const query = String(args.query ?? "").trim();
       if (query.length < 2) throw badRequest("query must be at least 2 characters.");
-      // listPeople applies the tiered-contact serializer: phone/email come back
-      // null when this viewer (or the person's privacy settings) hides them.
+      // listPeople applies the tiered-contact serializer. Non-staff callers
+      // never receive another person's row at all, not even an opted-in one.
       const res = await listPeople(ctx.user, { search: query, pageSize: 6, page: 1 });
-      if (res.items.length === 0) {
+      const staff = canLookUpOtherPeople(ctx.user);
+      const items = staff ? res.items : res.items.filter((p) => p.id === ctx.user.personId);
+      if (!staff) {
+        return {
+          ok: items.length > 0,
+          rows: items.length,
+          forModel: items.length
+            ? "Directory search is limited to your own record with your current access."
+            : "No directory record is available to you for that search. Other people's details are outside your access — do not speculate or reconstruct them.",
+        };
+      }
+      if (items.length === 0) {
         return { ok: true, rows: 0, forModel: `No person in the directory matches "${query}".` };
       }
-      const masked = res.items.filter((p) => p.phone === null && p.email === null).length;
+      const masked = items.filter((p) => p.phone === null && p.email === null).length;
       return {
         ok: true,
-        rows: res.items.length,
+        rows: items.length,
         card: {
           kind: "table",
           title: `People matching “${query}”`,
           table: {
             columns: ["Name", "Stage", "Phone", "Email"],
-            rows: res.items.map((p) => [
+            rows: items.map((p) => [
               [p.firstName, p.lastName].filter(Boolean).join(" ") + (p.preferredName && p.preferredName !== p.firstName ? ` (${p.preferredName})` : ""),
               p.lifecycleStage ?? "—",
               p.phoneDisplay ?? p.phone ?? "hidden",
@@ -282,8 +306,8 @@ export const AI_TOOLS: AiToolDef[] = [
           },
         },
         forModel:
-          `Directory search for "${query}" — ${res.items.length} match(es) (of ${res.total} total):\n` +
-          res.items
+          `Directory search for "${query}" — ${items.length} match(es) (of ${res.total} total):\n` +
+          items
             .map(
               (p) =>
                 `• ${p.firstName} ${p.lastName}${p.preferredName && p.preferredName !== p.firstName ? ` (${p.preferredName})` : ""} — personId ${p.id}; stage "${p.lifecycleStage ?? "—"}"; phone ${p.phoneDisplay ?? p.phone ?? "HIDDEN for this viewer"}; email ${p.email ?? "HIDDEN for this viewer"}`,
@@ -1545,7 +1569,12 @@ export const AI_TOOLS: AiToolDef[] = [
       if (!assertPerm(ctx, ["people.view", "groups.view", "events.view", "meetings.view", "documents.view", "giving.view.own"])) return deniedResult("searchWorkspace");
       const q = String(args.query ?? "").trim();
       if (q.length < 2) throw badRequest("query must be at least 2 characters.");
-      const hits = await globalSearch(ctx.user, q);
+      const rawHits = await globalSearch(ctx.user, q);
+      // Same strict rule as the directory tools: non-staff cannot surface
+      // another person through a cross-module search either.
+      const hits = canLookUpOtherPeople(ctx.user)
+        ? rawHits
+        : (rawHits ?? []).filter((h) => h.type !== "person" || h.id === ctx.user.personId);
       const rows = (hits ?? []).map((h) => [h.type, h.title ?? "—", h.subtitle ?? "—", h.module ?? "—"]);
       return {
         ok: true,
@@ -1704,6 +1733,8 @@ export const AI_TOOLS: AiToolDef[] = [
       if (!assertPerm(ctx, ["people.view"])) return deniedResult("getHouseholdFamily");
       const personId = String(args.personId ?? "").trim();
       if (!personId) throw badRequest("personId is required.");
+      // Household/guardian details about another member are staff-only here.
+      if (personId !== ctx.user.personId && !canLookUpOtherPeople(ctx.user)) return deniedResult("getHouseholdFamily");
       const detail = await getPersonDetail(ctx.user, personId);
       const fam = detail.household;
       return {
