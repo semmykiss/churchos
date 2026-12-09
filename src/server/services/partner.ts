@@ -1,5 +1,4 @@
 import { randomBytes } from "crypto";
-import path from "path";
 import { Prisma } from "@prisma/client";
 import { db } from "@/server/db";
 import { ROLE_TEMPLATES, SYSTEM_ROLES, serializeAccessMatrix } from "@/server/permissions";
@@ -705,9 +704,6 @@ export async function setTenantStatus(
 
 // ── tenant deletion (soft archive → recoverable → purge) ─────────────────────
 
-/** Private document storage root — mirrors tenant/onboarding.ts. */
-const UPLOAD_ROOT = path.join(process.cwd(), "db", "uploads");
-
 export interface TenantDeletePreview {
   id: string;
   name: string;
@@ -1019,12 +1015,12 @@ async function hardDeleteOrgById(
     });
   });
 
-  // physical documents live outside the DB — best-effort cleanup after commit
+  // physical documents live outside the DB - best-effort cleanup after commit
   try {
-    const fs = await import("fs/promises");
-    await fs.rm(path.join(UPLOAD_ROOT, id), { recursive: true, force: true });
+    const { storage } = await import("@/server/services/documents/storage");
+    await Promise.all(fileKeys.map((f) => storage.remove(f.storageKey).catch(() => {})));
   } catch {
-    /* storage dir may not exist — nothing to clean */
+    /* storage may already be empty - nothing to clean */
   }
 
   return {

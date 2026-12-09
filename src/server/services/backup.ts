@@ -1,9 +1,8 @@
-import { mkdir, readFile, writeFile, stat } from "node:fs/promises";
-import path from "node:path";
 import ExcelJS from "exceljs";
 import { db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { badRequest, notFound } from "@/server/http";
+import { storage } from "@/server/services/documents/storage";
 import type { SessionUser } from "@/server/permissions";
 
 /**
@@ -17,12 +16,11 @@ import type { SessionUser } from "@/server/permissions";
  *    backup in the last 7 days get a JSON snapshot written to disk, recorded
  *    in BackupRecord and downloadable from the partner console.
  *
- * Files live under <projectRoot>/backup/<orgId>/ — relative paths only in
- * the database, and every read re-verifies the resolved path stays inside
- * the backup root (no traversal).
+ * Files are written through the shared storage driver (Vercel Blob / S3 /
+ * local disk) under backups/<orgId>/ — the database stores the opaque key, and
+ * every read re-verifies the key stays inside that org's backup prefix.
  */
 
-const BACKUP_ROOT = path.join(process.cwd(), "backup");
 const WEEK_MS = 7 * 24 * 3600_000;
 const MAX_SHEET_ROWS = 20_000; // per-sheet cap for the Excel export
 const WEEKLY_BATCH = 3; // orgs backed up per lazy trigger
@@ -236,13 +234,14 @@ export async function runBackup(
   if (!org) throw notFound("Organization not found.");
 
   const snapshot = await gatherSnapshot(orgId);
-  const dir = path.join(BACKUP_ROOT, orgId);
-  await mkdir(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const relPath = path.join(orgId, `${stamp}-${kind}.${format}`);
-  const absPath = path.join(BACKUP_ROOT, relPath);
+  const key = `backups/${orgId}/${stamp}-${kind}.${format}`;
   const content = format === "json" ? Buffer.from(snapshot.json(), "utf8") : await snapshot.xlsx();
-  await writeFile(absPath, content);
+  const contentType =
+    format === "xlsx"
+      ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      : "application/json";
+  await storage.put(key, content, contentType);
 
   const record = await db.backupRecord.create({
     data: {
@@ -250,7 +249,7 @@ export async function runBackup(
       kind,
       format,
       sizeBytes: content.length,
-      path: relPath.split(path.sep).join("/"), // forward slashes in the DB, always
+      path: key,
       tableCounts: JSON.stringify(snapshot.tableCounts),
       createdById: actor?.userId ?? null,
       createdByName: actor?.name ?? (kind === "weekly" ? "Weekly auto-backup" : null),
@@ -291,20 +290,20 @@ export async function readBackupFile(
 ): Promise<{ content: Buffer; format: string; filename: string }> {
   const record = await db.backupRecord.findFirst({ where: { id: backupId, orgId } });
   if (!record) throw notFound("Backup not found.");
-  const absPath = path.join(BACKUP_ROOT, record.path);
-  if (!absPath.startsWith(BACKUP_ROOT + path.sep) || !absPath.startsWith(path.join(BACKUP_ROOT, orgId) + path.sep)) {
+  const prefix = `backups/${orgId}/`;
+  if (!record.path.startsWith(prefix) || record.path.includes("..")) {
     throw badRequest("Invalid backup path.");
   }
+  let content: Buffer;
   try {
-    await stat(absPath);
+    content = await storage.get(record.path);
   } catch {
-    throw notFound("Backup file is missing from disk (it may have been cleaned up).");
+    throw notFound("Backup file is missing from storage (it may have been cleaned up).");
   }
-  const content = await readFile(absPath);
   return {
     content,
     format: record.format,
-    filename: absPath.split(path.sep).pop() ?? `backup.${record.format}`,
+    filename: record.path.split("/").pop() ?? `backup.${record.format}`,
   };
 }
 

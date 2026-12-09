@@ -1,8 +1,7 @@
-import { mkdir, writeFile } from "fs/promises";
-import path from "path";
 import { randomBytes } from "crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "@/server/db";
+import { storage } from "@/server/services/documents/storage";
 import { hashPassword } from "@/server/auth";
 import { ROLE_TEMPLATES, SYSTEM_ROLES, serializeAccessMatrix } from "@/server/permissions";
 import { audit } from "@/server/audit";
@@ -180,14 +179,10 @@ export async function checkSignupRateLimit(ip: string | null | undefined): Promi
 
 // ── private document storage (never publicly readable — spec §6) ─────────────
 
-const UPLOAD_ROOT = path.join(process.cwd(), "db", "uploads");
-
 async function storeDocument(orgId: string, kind: string, file: FilePayload, txTx: Prisma.TransactionClient, uploadedBy: string): Promise<string> {
-  const dir = path.join(UPLOAD_ROOT, orgId);
-  await mkdir(dir, { recursive: true });
   const ext = file.contentType === "application/pdf" ? "pdf" : file.contentType.split("/")[1]?.replace("jpeg", "jpg") ?? "bin";
-  const storageKey = path.join(orgId, `${kind}-${randomBytes(8).toString("hex")}.${ext}`);
-  await writeFile(path.join(UPLOAD_ROOT, storageKey), Buffer.from(file.dataBase64, "base64"));
+  const storageKey = `onboarding/${orgId}/${kind}-${randomBytes(8).toString("hex")}.${ext}`;
+  await storage.put(storageKey, Buffer.from(file.dataBase64, "base64"), file.contentType);
   const rec = await txTx.fileRecord.create({
     data: {
       orgId,

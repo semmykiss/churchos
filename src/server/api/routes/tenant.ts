@@ -36,8 +36,8 @@ import { optArr, optBool, optNum, optObj, optStr } from "@/server/api/body";
  */
 
 function documentResponse(fileId: string) {
-  return readDocument(fileId).then(({ stream, contentType, kind }) => {
-    const webStream = Readable.toWeb(stream) as unknown as ReadableStream;
+  return readDocument(fileId).then(({ content, contentType, kind }) => {
+    const webStream = Readable.toWeb(Readable.from([content])) as unknown as ReadableStream;
     // Sanitize to a safe inline filename — [A-Za-z0-9._-] only.
     const filename = `${kind}-${fileId.slice(-8)}`.replace(/[^A-Za-z0-9._-]/g, "") || "document";
     return new Response(webStream, {

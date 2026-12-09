@@ -1,11 +1,9 @@
 import { db } from "@/server/db";
 import { badRequest, forbidden, notFound } from "@/server/http";
-import { createReadStream } from "fs";
-import { stat } from "fs/promises";
-import path from "path";
 import {
   maskSensitive, decryptField, signDocumentToken,
 } from "@/server/services/tenant/crypto";
+import { storage } from "@/server/services/documents/storage";
 import { tenantUrl } from "@/server/services/tenant/subdomain";
 
 /**
@@ -20,8 +18,6 @@ import { tenantUrl } from "@/server/services/tenant/subdomain";
  * • Uploaded documents are streamed through a permission-checked endpoint,
  *   never served from a public path.
  */
-
-const UPLOAD_ROOT = path.join(process.cwd(), "db", "uploads");
 
 /**
  * Bypass activation is a SANDBOX/DEMO affordance: a partner reviewer may
@@ -281,18 +277,17 @@ export async function verifyTenant(
 }
 
 /** Stream a compliance document (CAC cert / trustee ID) to a partner reviewer. */
-export async function readDocument(fileId: string): Promise<{ stream: ReturnType<typeof createReadStream>; contentType: string; byteSize: number | null; kind: string }> {
+export async function readDocument(fileId: string): Promise<{ content: Buffer; contentType: string; byteSize: number | null; kind: string }> {
   const rec = await db.fileRecord.findUnique({ where: { id: fileId } });
   if (!rec || rec.deletedAt) throw notFound("Document not found.");
-  const full = path.join(UPLOAD_ROOT, rec.storageKey);
+  let content: Buffer;
   try {
-    const info = await stat(full);
-    if (!info.isFile()) throw new Error("not a file");
+    content = await storage.get(rec.storageKey);
   } catch {
     throw notFound("Document file is missing from storage.");
   }
   return {
-    stream: createReadStream(full),
+    content,
     contentType: rec.contentType ?? "application/octet-stream",
     byteSize: rec.byteSize,
     kind: rec.kind,
