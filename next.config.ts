@@ -20,7 +20,10 @@ const nextConfig: NextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-          { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(self)" },
+          // Meeting rooms need real mic/camera capture in this same-origin app:
+          // `microphone=()` (empty allowlist) blocks getUserMedia entirely, so
+          // both device permissions are scoped to self.
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(self), display-capture=(self), geolocation=(self)" },
         ],
       },
     ];
