@@ -12,6 +12,7 @@ import { optStr } from "@/server/api/body";
 import { rateLimitedDb } from "@/server/services/rate-limit-db";
 import { decryptField } from "@/server/services/tenant/crypto";
 import { verifyTotp, hashRecoveryCode } from "@/server/services/totp";
+import { deliverEmail } from "@/server/services/integrations";
 import { randomBytes } from "crypto";
 
 /**
@@ -81,6 +82,46 @@ async function consumeAuthToken(token: string, purpose: TokenPurpose) {
   return record.user;
 }
 
+/** Absolute app origin for links in outbound email. */
+function appOrigin(req: Request): string {
+  const configured = process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL;
+  return (configured || new URL(req.url).origin).replace(/\/+$/, "");
+}
+
+/**
+ * Email a one-time sign-in/reset link through the church's configured SMTP
+ * integration. Silently no-ops when the user has no org or SMTP is inactive,
+ * so callers stay enumeration-safe.
+ */
+async function emailAuthLink(
+  userId: string,
+  email: string,
+  purpose: "magic_login" | "password_reset",
+  token: string,
+  origin: string,
+): Promise<boolean> {
+  const membership = await db.membership.findFirst({
+    where: { userId },
+    select: { orgId: true, org: { select: { name: true } } },
+  });
+  if (!membership) return false;
+  const link = `${origin}/?${purpose === "magic_login" ? "magic" : "reset"}=${token}`;
+  const church = membership.org?.name || "ChurchOS";
+  const subject = purpose === "magic_login"
+    ? `Your ${church} sign-in link`
+    : `Reset your ${church} password`;
+  const intro = purpose === "magic_login"
+    ? "Use the link below to sign in. It expires in 15 minutes and can only be used once."
+    : "Use the link below to choose a new password. It expires in 15 minutes and can only be used once.";
+  const text = `${intro}\n\n${link}\n\nIf you did not request this, you can safely ignore this email.`;
+  const html = `<p>${intro}</p><p><a href="${link}">${link}</a></p><p>If you did not request this, you can safely ignore this email.</p>`;
+  const result = await deliverEmail(membership.orgId, email, subject, text, html);
+  if (!result.ok) {
+    console.error("[auth] one-time link email failed:", { purpose, orgId: membership.orgId, error: result.error });
+  }
+  return result.ok;
+}
+
 export function registerAuthRoutes() {
   route({
     method: "POST",
@@ -125,21 +166,20 @@ export function registerAuthRoutes() {
       }
       // Bootstrap first so a fresh hosted deployment can sign in by magic link.
       await ensureFirstRunBootstrap();
-      if (!DEV_LINKS) {
-        // No outbound mail provider is wired into this endpoint; issuing a
-        // token we cannot deliver would leave an undeliverable credential.
-        return jsonOk({ ok: true, message: "One-time sign-in links are not available in this deployment." });
-      }
       const user = await db.user.findUnique({ where: { email } });
       let devLink: string | undefined;
       if (user && user.status === "active") {
         const token = await createAuthToken(user.id, "magic_login");
-        devLink = `/?magic=${token}`;
+        if (DEV_LINKS) {
+          devLink = `/?magic=${token}`;
+        } else {
+          await emailAuthLink(user.id, user.email, "magic_login", token, appOrigin(ctx.req));
+        }
       }
       // Enumeration-safe: identical shape whether or not the account exists.
       return jsonOk({
         ok: true,
-        message: "If that email has access, a one-time sign-in link has been created. It expires in 15 minutes.",
+        message: "If that email has access, a one-time sign-in link has been sent. It expires in 15 minutes.",
         devLink,
       });
     },
@@ -219,18 +259,19 @@ export function registerAuthRoutes() {
       if (await rateLimited(`reset|${ctx.ip ?? "unknown"}|${email}`)) {
         return jsonOk({ ok: true, message: "If that email has access, a reset link is on its way." });
       }
-      if (!DEV_LINKS) {
-        return jsonOk({ ok: true, message: "Password-reset links are not available in this deployment." });
-      }
       const user = await db.user.findUnique({ where: { email } });
       let devLink: string | undefined;
       if (user && user.status === "active") {
         const token = await createAuthToken(user.id, "password_reset");
-        devLink = `/?reset=${token}`;
+        if (DEV_LINKS) {
+          devLink = `/?reset=${token}`;
+        } else {
+          await emailAuthLink(user.id, user.email, "password_reset", token, appOrigin(ctx.req));
+        }
       }
       return jsonOk({
         ok: true,
-        message: "If that email has access, a password-reset link has been created. It expires in 15 minutes.",
+        message: "If that email has access, a password-reset link has been sent. It expires in 15 minutes.",
         devLink,
       });
     },

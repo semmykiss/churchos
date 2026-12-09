@@ -428,6 +428,10 @@ export async function approveDonationToGL(user: SessionUser, donationId: string,
   const donation = await db.donation.findFirst({ where: { id: donationId, orgId: user.orgId }, include: { splits: true } });
   if (!donation) throw notFound("Donation not found.");
   if (donation.reversalOfId) throw badRequest("Reversal records cannot be approved.");
+  // The original of a reversed gift stays `pending` (append-only ledger), so
+  // guard here too: a reversed gift must never reach the GL.
+  const existingReversal = await db.donation.findUnique({ where: { reversalOfId: donation.id }, select: { id: true } });
+  if (existingReversal) throw conflict("This gift has been reversed - it cannot be approved to the GL.");
   if (donation.status === "posted") {
     // idempotent-friendly: make sure the journal exists, then report already posted
     await journalDonation(user, donation.id).catch(() => {});
@@ -1630,13 +1634,23 @@ export async function listVerificationQueue(user: SessionUser) {
     agg[d.batchId].count += 1;
     agg[d.batchId].amountCents += d.amountCents;
   }
-  // individual pending gifts (bank transfers / online claims awaiting verification)
-  const pendingGifts = await db.donation.findMany({
+  // individual pending gifts (bank transfers / online claims awaiting verification).
+  // Reversal entries are append-only, so the originals stay `pending` forever:
+  // exclude any gift that already has a reversal from the accountant's queue.
+  const candidates = await db.donation.findMany({
     where: { orgId: user.orgId, batchId: null, status: "pending", verificationStatus: "pending_verification" },
     orderBy: { receivedOn: "desc" },
-    take: 50,
+    take: 100,
     include: { splits: true },
   });
+  const reversed = candidates.length
+    ? await db.donation.findMany({
+        where: { orgId: user.orgId, reversalOfId: { in: candidates.map((d) => d.id) } },
+        select: { reversalOfId: true },
+      })
+    : [];
+  const reversedIds = new Set(reversed.map((r) => r.reversalOfId));
+  const pendingGifts = candidates.filter((d) => !reversedIds.has(d.id)).slice(0, 50);
   const ctx = await donationMapContext(pendingGifts);
   return {
     batches: batches.map((b) => {

@@ -77,7 +77,8 @@ function maskEmail(cfg: EmailIntegrationConfig) {
     host: cfg.host, port: cfg.port, secure: cfg.secure,
     username: cfg.username,
     hasPassword: !!cfg.password,
-    passwordMask: maskSensitive(decryptField(cfg.password), 2),
+    // Never reveal any characters (or the length) of a saved password.
+    passwordMask: cfg.password ? "••••••••" : null,
     fromName: cfg.fromName, fromEmail: cfg.fromEmail,
     configured: !!(cfg.host && cfg.username && cfg.password && cfg.fromEmail),
     lastVerifiedAt: cfg.lastVerifiedAt ?? null,
