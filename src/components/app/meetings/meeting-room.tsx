@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import type { MeetingDetailDTO, MeetingChatMessageDTO } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { X, Mic, MicOff, Video as VideoIcon, VideoOff, MonitorUp, LogOut, Users, MessageSquare, Hand, Crown, Wifi, WifiOff, Send } from "lucide-react";
+import { X, Mic, MicOff, Video as VideoIcon, VideoOff, MonitorUp, LogOut, Users, MessageSquare, Hand, Crown, Wifi, WifiOff, Send, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -57,6 +57,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
   const [tiles, setTiles] = useState<Tile[]>([]);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [handRaised, setHandRaised] = useState(false);
   const [hands, setHands] = useState<Record<string, boolean>>({});
@@ -177,6 +178,11 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
       refresh(room, speakers[0]?.identity ?? null);
     });
     room.on(RoomEvent.DataReceived, onDC);
+    // Browsers can block autoplay of remote audio until the user interacts —
+    // surface a one-click "enable sound" affordance when that happens.
+    room.on(RoomEvent.AudioPlaybackStatusChanged, (playing: boolean) => {
+      setAudioBlocked(!playing);
+    });
     room.on(RoomEvent.ConnectionQualityChanged, (q) => {
       setConnQuality(q === "excellent" || q === "good" ? "good" : q === "poor" ? "poor" : "lost");
     });
@@ -197,6 +203,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
         setConnecting(false);
         setMicOn(room.localParticipant.isMicrophoneEnabled);
         setCamOn(room.localParticipant.isCameraEnabled);
+        setAudioBlocked(!room.canPlaybackAudio);
         refresh(room, null);
       })
       .catch((err) => {
@@ -223,13 +230,33 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
 
   const toggleMic = async () => {
     if (!local) return;
-    await local.setMicrophoneEnabled(!micOn);
-    setMicOn(!micOn);
+    try {
+      await local.setMicrophoneEnabled(!local.isMicrophoneEnabled);
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : "";
+      toast.error(
+        /denied|not allowed|permission/i.test(raw)
+          ? "Microphone access is blocked for this site. Allow it in your browser's address-bar settings, then try again."
+          : raw || "Microphone could not be enabled. Check that a microphone is connected.",
+      );
+    } finally {
+      setMicOn(local.isMicrophoneEnabled);
+    }
   };
   const toggleCam = async () => {
     if (!local) return;
-    await local.setCameraEnabled(!camOn);
-    setCamOn(!camOn);
+    try {
+      await local.setCameraEnabled(!local.isCameraEnabled);
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : "";
+      toast.error(
+        /denied|not allowed|permission/i.test(raw)
+          ? "Camera access is blocked for this site. Allow it in your browser's address-bar settings, then try again."
+          : raw || "Camera could not be enabled. Check that a camera is connected.",
+      );
+    } finally {
+      setCamOn(local.isCameraEnabled);
+    }
   };
   const toggleShare = async () => {
     if (!local) return;
@@ -301,25 +328,10 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
     setChat((c) => [...c, { id: `sys-${Date.now()}`, senderName: "System", kind: "system", body, createdAt: new Date().toISOString(), mine: false }]);
   }
 
-  // ── video tile ─────────────────────────────────────────────────────────────
-  function VideoTile({ tile, localMicOn }: { tile: Tile; localMicOn: boolean }) {
-    const videoRef = useRef<HTMLVideoElement | null>(null);
+  // Remote microphones are rendered once, outside the tile/grid tree, so audio
+  // keeps flowing even when a participant's tile moves (screen-share stage).
+  function RemoteAudio({ tile }: { tile: Tile }) {
     const audioRef = useRef<HTMLAudioElement | null>(null);
-    const screenOn = !!tile.screenPub && !tile.screenPub.isMuted && !!tile.screenPub.track;
-    const camOnTile = !!tile.camPub && !tile.camPub.isMuted && !!tile.camPub.track;
-    const videoOn = screenOn || camOnTile;
-    const micMuted = tile.isLocal ? !localMicOn : tile.micPub ? tile.micPub.isMuted : true;
-
-    useEffect(() => {
-      const el = videoRef.current;
-      // A shared screen takes priority over the camera so everyone can see it.
-      const track = screenOn ? tile.screenPub?.track : tile.camPub?.track;
-      if (!el || !track || !videoOn) return;
-      void track.attach(el);
-      return () => {
-        track.detach(el);
-      };
-    }, [tile.camPub, tile.screenPub, screenOn, videoOn]);
 
     useEffect(() => {
       const el = audioRef.current;
@@ -331,27 +343,51 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
       };
     }, [tile.micPub, tile.isLocal]);
 
+    if (tile.isLocal || !tile.micPub?.track) return null;
+    return <audio ref={audioRef} autoPlay className="hidden" />;
+  }
+
+  // ── video tile ─────────────────────────────────────────────────────────────
+  function VideoTile({ tile, localMicOn, compact = false }: { tile: Tile; localMicOn: boolean; compact?: boolean }) {
+    const videoRef = useRef<HTMLVideoElement | null>(null);
+    const sharing = !!tile.screenPub && !tile.screenPub.isMuted && !!tile.screenPub.track;
+    const camOnTile = !!tile.camPub && !tile.camPub.isMuted && !!tile.camPub.track;
+    const videoOn = camOnTile;
+    const micMuted = tile.isLocal ? !localMicOn : tile.micPub ? tile.micPub.isMuted : true;
+
+    useEffect(() => {
+      const el = videoRef.current;
+      // Tiles always show the camera; an active screen share moves to the
+      // main stage above the grid so everyone sees it full size.
+      const track = tile.camPub?.track;
+      if (!el || !track || !videoOn) return;
+      void track.attach(el);
+      return () => {
+        track.detach(el);
+      };
+    }, [tile.camPub, videoOn]);
+
     return (
       <div
         className={cn(
-          "relative flex min-h-[180px] items-center justify-center overflow-hidden rounded-xl border bg-slate-900",
+          "relative flex items-center justify-center overflow-hidden rounded-xl border bg-slate-900",
+          compact ? "h-24 w-full" : "min-h-[180px]",
           tile.speaking ? "border-primary ring-2 ring-primary/60" : "border-white/10",
         )}
       >
-        <video ref={videoRef} className={cn("h-full w-full", screenOn ? "object-contain" : "object-cover", videoOn ? "" : "hidden")} muted={tile.isLocal} autoPlay playsInline />
+        <video ref={videoRef} className={cn("h-full w-full object-cover", videoOn ? "" : "hidden")} muted={tile.isLocal} autoPlay playsInline />
         {!videoOn ? (
           <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary/80 text-lg font-semibold text-primary-foreground">
             {(tile.name || "?").slice(0, 2).toUpperCase()}
           </span>
         ) : null}
-        {!tile.isLocal && tile.micPub?.track ? <audio ref={audioRef} autoPlay className="hidden" /> : null}
-        {screenOn ? (
+        {sharing ? (
           <span className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-sky-500/90 px-2 py-1 text-[10px] font-semibold text-white">
             <MonitorUp className="h-3 w-3" aria-hidden /> Sharing screen
           </span>
         ) : null}
         {tile.handRaised ? (
-          <span className={cn("absolute right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-full bg-amber-400 text-slate-900 shadow-lg", screenOn ? "top-11" : "top-1.5")} title={`${tile.name} has a question`} aria-label="Hand raised">
+          <span className={cn("absolute right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-full bg-amber-400 text-slate-900 shadow-lg", sharing ? "top-9" : "top-1.5")} title={`${tile.name} has a question`} aria-label="Hand raised">
             <Hand className="h-4 w-4" aria-hidden />
           </span>
         ) : null}
@@ -365,6 +401,35 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
     );
   }
 
+  // Full-width stage for an active screen share — like a Zoom/Meet main view.
+  function VideoStage({ tile }: { tile: Tile }) {
+    const videoRef = useRef<HTMLVideoElement | null>(null);
+    const active = !!tile.screenPub && !tile.screenPub.isMuted && !!tile.screenPub.track;
+
+    useEffect(() => {
+      const el = videoRef.current;
+      const track = tile.screenPub?.track;
+      if (!el || !track || !active) return;
+      void track.attach(el);
+      return () => {
+        track.detach(el);
+      };
+    }, [tile.screenPub, active]);
+
+    return (
+      <div className="relative flex h-full min-h-0 w-full items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-slate-900">
+        <video ref={videoRef} className="h-full w-full object-contain" autoPlay playsInline />
+        <div className="absolute bottom-2 left-2 flex items-center gap-1.5 rounded-md bg-black/60 px-2 py-1 text-[11px] font-medium text-white">
+          <MonitorUp className="h-3 w-3" aria-hidden />
+          <span className="max-w-64 truncate">{tile.isLocal ? "You are sharing a screen" : `${tile.name} is sharing a screen`}</span>
+        </div>
+      </div>
+    );
+  }
+
+  // The first active screen share owns the main stage (host tiles listed
+  // first via the tiles order — local participant is tiles[0]).
+  const sharingTile = tiles.find((t) => !!t.screenPub && !t.screenPub.isMuted && !!t.screenPub.track) ?? null;
   const speakerTile = tiles.find((t) => t.identity === speakingId) ?? tiles[0];
   const shown = view === "speaker" && tiles.length > 1 && speakerTile ? [speakerTile] : tiles;
   const gridCols = shown.length <= 1 ? "grid-cols-1" : shown.length <= 4 ? "grid-cols-2" : "grid-cols-3";
@@ -407,26 +472,56 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
       </div>
 
       <div className="flex min-h-0 flex-1">
-        {/* video grid */}
+        {tiles.map((t) => (
+          <RemoteAudio key={`audio-${t.identity}`} tile={t} />
+        ))}
+        {/* video area */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className={cn("grid min-h-0 flex-1 content-start gap-2 overflow-auto p-3", gridCols)}>
-            {connectError ? (
-              <div className="col-span-full flex flex-col items-center justify-center gap-3 rounded-xl border border-red-400/30 bg-red-950/30 px-5 py-8 text-center">
-                <WifiOff className="h-8 w-8 text-red-400" aria-hidden />
-                <p className="max-w-md text-sm font-medium text-red-100">Could not join the call</p>
-                <p className="max-w-md text-xs leading-relaxed text-white/60">{connectError}</p>
-                <button onClick={onClosed} className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-white/80 hover:bg-white/10">
-                  Close
-                </button>
+          {audioBlocked && connected ? (
+            <button
+              onClick={() => void roomRef.current?.startAudio()}
+              className="mx-3 mt-3 flex shrink-0 items-center justify-center gap-2 rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-400/20"
+            >
+              <VolumeX className="h-4 w-4" aria-hidden /> Your browser muted the call's sound — click to enable audio
+            </button>
+          ) : null}
+          {sharingTile ? (
+            // Screen-share stage: the shared screen takes the main view,
+            // everyone's camera stays visible in the strip below.
+            <div className="flex min-h-0 flex-1 flex-col p-3">
+              <div className="min-h-0 flex-1">
+                <VideoStage tile={sharingTile} />
               </div>
-            ) : connecting && tiles.length <= 1 ? (
-              <div className="flex items-center justify-center py-10 text-sm text-white/60">Connecting to the meeting…</div>
-            ) : null}
-            {shown.map((t) => (
-              <VideoTile key={t.identity} tile={t} localMicOn={micOn} />
-            ))}
-          </div>
-          {tiles.length > 1 ? (
+              <div className="mt-2 flex shrink-0 gap-2 overflow-x-auto pb-1">
+                {tiles
+                  .filter((t) => t.identity !== sharingTile.identity)
+                  .map((t) => (
+                    <div key={t.identity} className="w-44 shrink-0">
+                      <VideoTile tile={t} localMicOn={micOn} compact />
+                    </div>
+                  ))}
+              </div>
+            </div>
+          ) : (
+            <div className={cn("grid min-h-0 flex-1 content-start gap-2 overflow-auto p-3", gridCols)}>
+              {connectError ? (
+                <div className="col-span-full flex flex-col items-center justify-center gap-3 rounded-xl border border-red-400/30 bg-red-950/30 px-5 py-8 text-center">
+                  <WifiOff className="h-8 w-8 text-red-400" aria-hidden />
+                  <p className="max-w-md text-sm font-medium text-red-100">Could not join the call</p>
+                  <p className="max-w-md text-xs leading-relaxed text-white/60">{connectError}</p>
+                  <button onClick={onClosed} className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-white/80 hover:bg-white/10">
+                    Close
+                  </button>
+                </div>
+              ) : connecting && tiles.length <= 1 ? (
+                <div className="flex items-center justify-center py-10 text-sm text-white/60">Connecting to the meeting…</div>
+              ) : null}
+              {shown.map((t) => (
+                <VideoTile key={t.identity} tile={t} localMicOn={micOn} />
+              ))}
+            </div>
+          )}
+          {tiles.length > 1 && !sharingTile ? (
             <div className="flex shrink-0 justify-center gap-2 pb-2">
               <button
                 onClick={() => setView(view === "gallery" ? "speaker" : "gallery")}
