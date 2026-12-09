@@ -28,6 +28,8 @@ import {
 } from "@/server/services/people-custom-fields";
 import { normalizeConsentInputs } from "@/server/services/people-consents";
 import { storage } from "@/server/services/documents/storage";
+import fs from "node:fs";
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 
 /**
@@ -1401,7 +1403,14 @@ export async function servePersonPhoto(user: SessionUser, fileId: string): Promi
   try {
     buf = await storage.get(rec.storageKey);
   } catch {
-    throw notFound("File content is missing.");
+    // Legacy records (pre-Blob) stored bytes directly under db/uploads with
+    // flat keys — read them from there so old photos keep serving in dev.
+    if (rec.storageKey.includes("/")) throw notFound("File content is missing.");
+    try {
+      buf = await fs.promises.readFile(path.join(process.cwd(), "db", "uploads", rec.storageKey));
+    } catch {
+      throw notFound("File content is missing.");
+    }
   }
   return new Response(new Uint8Array(buf), {
     headers: {
