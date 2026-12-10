@@ -476,30 +476,31 @@ export default function LoginScreen({
               />
             )}
             </div>
+
+            {/* Card footer — partner console is a secondary entry point, not a
+                floating page-level button. */}
+            {onPartner ? (
+              <div className="mt-8 border-t border-border/60 pt-4">
+                <button
+                  type="button"
+                  onClick={onPartner}
+                  className="group flex w-full items-center justify-between gap-3 text-left"
+                >
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-ink-secondary transition-colors group-hover:text-ink">
+                    <Store className="h-3.5 w-3.5" aria-hidden /> Partner portal
+                  </span>
+                  <span className="text-[11px] text-ink-muted transition-colors group-hover:text-primary">
+                    Manage churches &amp; licenses →
+                  </span>
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <PhotoVisualPanel
             tenantName={branding?.name ?? null}
             className="hidden lg:block"
           />
-        </div>
-
-        {/* Secondary actions (below the card) */}
-        <div className="mt-5 space-y-3">
-          {onPartner ? (
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={onPartner}
-                className="inline-flex items-center gap-1.5 rounded-full border bg-surface/80 px-3.5 py-1.5 text-xs font-medium text-ink-secondary shadow-xs backdrop-blur transition-colors hover:bg-accent hover:text-accent-foreground"
-              >
-                <Store className="h-3.5 w-3.5" aria-hidden /> Partner Portal — manage churches &amp; licenses
-              </button>
-            </div>
-          ) : null}
-          {/* Theme switcher hidden on the login screen per owner request (was:
-              <div className="flex justify-center"><ThemeSwitcher variant="compact" /></div>).
-              Re-enable by restoring the line above and the ThemeSwitcher import. */}
         </div>
 
         {/* Demo accounts — hidden in deployments that set NEXT_PUBLIC_DEMO_MODE=false */}
