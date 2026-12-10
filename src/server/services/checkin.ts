@@ -646,6 +646,12 @@ export async function closeCheckinSession(user: SessionUser, sessionId: string) 
 }
 
 export async function listSessions(user: SessionUser) {
+  // A session whose closesAt has passed is no longer usable (getKioskContext
+  // rejects it), so close it here rather than listing a dead "open" kiosk.
+  await db.checkinSession.updateMany({
+    where: { orgId: user.orgId, closedAt: null, closesAt: { lt: new Date() } },
+    data: { closedAt: new Date() },
+  });
   const sessions = await db.checkinSession.findMany({
     where: { orgId: user.orgId, closedAt: null },
     include: { event: { select: { name: true, startsAt: true } } },
