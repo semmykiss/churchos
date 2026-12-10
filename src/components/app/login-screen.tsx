@@ -98,8 +98,10 @@ export default function LoginScreen({
   onMfaChallengeConsumed?: () => void;
 }) {
   const [mode, setMode] = useState<Mode>("signin");
-  const [email, setEmail] = useState(DEMO_ACCOUNTS[0].email);
-  const [password, setPassword] = useState(DEMO_PASSWORD);
+  // Start blank — production login must never pre-fill demo credentials.
+  // "Remember me" still restores the last email below; the password is never stored.
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
