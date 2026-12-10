@@ -53,7 +53,7 @@ export interface ModuleDef {
 }
 
 export const MODULES: ModuleDef[] = [
-  { key: "dashboard", label: "This Week", icon: LayoutDashboard, permission: "reports.view", component: DashboardModule, group: "overview" },
+  { key: "dashboard", label: "Home", icon: LayoutDashboard, permission: "reports.view", component: DashboardModule, group: "overview" },
   // Unified calendar — read-only agenda across events, meetings and serving.
   { key: "calendar", label: "Calendar", icon: CalendarRange, permission: ["events.view", "meetings.view", "schedule.view", "serving.view.own"], component: CalendarModule, group: "overview" },
   { key: "people", label: "People", icon: Users, permission: "people.view", component: PeopleModule, group: "ministry" },

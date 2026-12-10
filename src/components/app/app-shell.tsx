@@ -33,7 +33,7 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  CalendarRange, Church, HandCoins, KeyRound, LayoutDashboard, LogOut, MapPin, Menu,
+  CalendarRange, Church, HandCoins, House, KeyRound, LayoutDashboard, LogOut, MapPin, Menu,
   QrCode, Search, Settings, ShieldAlert, UserRound, Users, ChevronDown,
 } from "lucide-react";
 import { QrScanDialog } from "@/components/app/events/qr";
@@ -57,6 +57,18 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
   const reduce = useReducedMotion();
   const mods = modulesFor(user);
   const current: ModuleDef | undefined = mods.find((m) => m.key === active) ?? mods[0];
+  // "Home" = the first module the user can see (dashboard when permitted —
+  // MODULES order puts it first). One click from anywhere in the app.
+  const homeKey = mods[0]?.key;
+  const isHome = !!current && !!homeKey && current.key === homeKey;
+  const goHome = () => {
+    // Home is a true reset: drop any in-module deep-link hash (#/people/:id)
+    // so re-entering a module starts at its root, not the old record.
+    if (typeof window !== "undefined" && window.location.hash) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    if (homeKey) onNavigate(homeKey);
+  };
   const groups: ModuleDef["group"][] = ["overview", "ministry", "finance", "system"];
   const { openPalette, palette } = useCommandPalette(user, onNavigate, onLogout);
   // Shepherd surfaces (nav item + promo card) respect the SAME gate as the
@@ -309,6 +321,22 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
               <header className="flex h-16 shrink-0 items-center gap-2 rounded-xl border border-border bg-surface px-3 shadow-xs sm:px-4">
               {mobileNav}
 
+              {/* Home — always visible, every breakpoint: one click from any
+                  module back to the landing module (clears deep-link hashes). */}
+              <button
+                type="button"
+                onClick={goHome}
+                aria-label="Go home"
+                aria-current={isHome ? "page" : undefined}
+                title="Home"
+                className={cn(
+                  "flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-sunken text-ink-secondary transition-all hover:bg-surface-sunken hover:text-ink hover:shadow-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40",
+                  isHome && "text-primary",
+                )}
+              >
+                <House className="h-4.5 w-4.5" aria-hidden />
+              </button>
+
               {/* Mobile brand (sidebar is hidden) */}
               <button
                 type="button"
@@ -319,13 +347,31 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
                 {renderBrand(true)}
               </button>
 
-              {/* Desktop: module title + nav-group subtitle (TaskFlow header text) */}
+              {/* Desktop: module title + breadcrumb subtitle (Home › group) */}
               <div className="hidden min-w-0 leading-tight lg:block">
                 <p className="truncate font-display text-[15px] font-bold tracking-[-0.01em] text-ink">
                   {current?.label}
                 </p>
                 <p className="truncate text-[11px] text-ink-muted">
-                  {current ? GROUP_LABELS[current.group] : ""}
+                  {current ? (
+                    isHome ? (
+                      GROUP_LABELS[current.group]
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={goHome}
+                          className="font-medium text-primary hover:underline"
+                        >
+                          Home
+                        </button>
+                        <span aria-hidden> › </span>
+                        {GROUP_LABELS[current.group]}
+                      </>
+                    )
+                  ) : (
+                    ""
+                  )}
                 </p>
               </div>
 
@@ -403,6 +449,9 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
                       <ThemeSwitcher />
                     </div>
                     <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={goHome} className="rounded-xl">
+                      <House className="h-4 w-4" aria-hidden /> Home
+                    </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => setProfileOpen(true)} className="rounded-xl">
                       <UserRound className="h-4 w-4" aria-hidden /> My profile
                     </DropdownMenuItem>
@@ -466,14 +515,17 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
           ] as const).map((tab) => {
             const Icon = tab.icon;
             const available = mods.some((m) => m.key === tab.key);
+            // Home always lands on the user's real home module (dashboard when
+            // permitted, otherwise the first visible module) — never a dead tab.
+            const isHomeTab = tab.key === "dashboard";
             return (
               <button
                 key={tab.key}
                 type="button"
                 aria-label={tab.label}
-                aria-current={active === tab.key ? "page" : undefined}
-                onClick={() => available ? onNavigate(tab.key) : setNavOpen(true)}
-                className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition-colors ${active === tab.key ? "text-primary" : "text-ink-muted"}`}
+                aria-current={(isHomeTab ? active === homeKey : active === tab.key) ? "page" : undefined}
+                onClick={() => (isHomeTab ? goHome() : available ? onNavigate(tab.key) : setNavOpen(true))}
+                className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition-colors ${(isHomeTab ? active === homeKey : active === tab.key) ? "text-primary" : "text-ink-muted"}`}
               >
                 <Icon className="h-5 w-5" aria-hidden /> {tab.label}
               </button>

@@ -161,7 +161,7 @@ export interface MatrixModuleDef {
 }
 
 export const MODULE_CATALOGUE: MatrixModuleDef[] = [
-  { key: "dashboard", label: "This Week (dashboard)", group: "overview" },
+  { key: "dashboard", label: "Home (dashboard)", group: "overview" },
   { key: "calendar", label: "Unified calendar", group: "overview", hint: "Read-only view: access follows Events, Meetings and Volunteers. The highest of those levels applies when this row is unset." },
   { key: "people", label: "People & households", group: "ministry" },
   { key: "groups", label: "Departments", group: "ministry" },

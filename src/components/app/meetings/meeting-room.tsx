@@ -16,7 +16,6 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import type { MeetingDetailDTO, MeetingChatMessageDTO } from "@/lib/types";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { X, Mic, MicOff, Video as VideoIcon, VideoOff, MonitorUp, LogOut, Users, MessageSquare, Hand, Crown, Wifi, WifiOff, Send, VolumeX, UserPlus, Copy, Check, Share2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -49,6 +48,39 @@ interface Tile {
 
 // NOTE: these tile components are deliberately at MODULE scope. Declaring them inside MeetingRoom creates a new component type on every render, which remounts every <video>/<audio> element (the meeting video flicker).
 
+/**
+ * Teams-style gallery sizing: square tiles that auto-fit the measured video
+ * area for the current attendee count. Tries every column count (1…7) and
+ * keeps the largest square that satisfies BOTH dimensions for its row count —
+ * wide screens get more columns, tall/narrow screens get fewer, tiles are
+ * always the biggest legible size that fits (no scrolling, no ragged gaps).
+ * Exact-size ties prefer the arrangement whose used block is squarer (4 people
+ * → 2×2, not 3+1). Returns { size, cols }; rows are then chunked explicitly
+ * so the packing is deterministic, with partial last rows centered.
+ */
+function galleryLayout(n: number, w: number, h: number, gap: number): { size: number; cols: number } | null {
+  if (n <= 0 || w <= 0 || h <= 0) return null;
+  let bestSize = 0;
+  let bestCols = 1;
+  const maxCols = Math.min(7, n);
+  for (let cols = 1; cols <= maxCols; cols++) {
+    const rows = Math.ceil(n / cols);
+    const size = Math.floor(Math.min((w - gap * (cols - 1)) / cols, (h - gap * (rows - 1)) / rows));
+    if (size <= 0) continue;
+    if (size > bestSize) {
+      bestSize = size;
+      bestCols = cols;
+    } else if (size === bestSize) {
+      // Same tile size either way — prefer the squarer used block.
+      const used = (c: number, r: number) => ({ w: c * size + (c - 1) * gap, h: r * size + (r - 1) * gap });
+      const oldU = used(bestCols, Math.ceil(n / bestCols));
+      const newU = used(cols, rows);
+      if (Math.abs(newU.w - newU.h) < Math.abs(oldU.w - oldU.h)) bestCols = cols;
+    }
+  }
+  return { size: Math.max(bestSize, 24), cols: bestCols };
+}
+
 // Remote microphones are rendered once, outside the tile/grid tree, so audio
 // keeps flowing even when a participant's tile moves (screen-share stage).
 function RemoteAudio({ tile }: { tile: Tile }) {
@@ -69,7 +101,7 @@ function RemoteAudio({ tile }: { tile: Tile }) {
 }
 
 // ── video tile ─────────────────────────────────────────────────────────────
-function VideoTile({ tile, localMicOn, compact = false }: { tile: Tile; localMicOn: boolean; compact?: boolean }) {
+function VideoTile({ tile, localMicOn, compact = false, size }: { tile: Tile; localMicOn: boolean; compact?: boolean; size?: number }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const sharing = !!tile.screenPub && !tile.screenPub.isMuted && !!tile.screenPub.track;
   const camOnTile = !!tile.camPub && !tile.camPub.isMuted && !!tile.camPub.track;
@@ -92,9 +124,10 @@ function VideoTile({ tile, localMicOn, compact = false }: { tile: Tile; localMic
     <div
       className={cn(
         "relative flex items-center justify-center overflow-hidden rounded-xl border bg-slate-900",
-        compact ? "h-24 w-full" : "min-h-[180px]",
+        compact ? "h-24 w-full" : size ? "" : "aspect-square w-[min(320px,60vw)]",
         tile.speaking ? "border-primary ring-2 ring-primary/60" : "border-white/10",
       )}
+      style={size && !compact ? { width: size, height: size } : undefined}
     >
       <video ref={videoRef} className={cn("h-full w-full object-cover", videoOn ? "" : "hidden")} muted={tile.isLocal} autoPlay playsInline />
       {!videoOn ? (
@@ -180,6 +213,25 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
   // invite dialog mid-call without a full detail refetch.
   const [guestAccessOn, setGuestAccessOn] = useState(detail.meeting.guestAccess);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  // Teams-style gallery: measure the video area so square tiles auto-fit the
+  // attendee count (see gallerySize). contentRect excludes the p-3 padding.
+  const areaRef = useRef<HTMLDivElement | null>(null);
+  const [area, setArea] = useState({ w: 0, h: 0 });
+
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (!r) return;
+      setArea((prev) =>
+        Math.abs(prev.w - r.width) < 1 && Math.abs(prev.h - r.height) < 1 ? prev : { w: r.width, h: r.height },
+      );
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const isHost = detail.isHost;
   const meeting = detail.meeting;
@@ -452,7 +504,8 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
   const sharingTile = tiles.find((t) => !!t.screenPub && !t.screenPub.isMuted && !!t.screenPub.track) ?? null;
   const speakerTile = tiles.find((t) => t.identity === speakingId) ?? tiles[0];
   const shown = view === "speaker" && tiles.length > 1 && speakerTile ? [speakerTile] : tiles;
-  const gridCols = shown.length <= 1 ? "grid-cols-1" : shown.length <= 4 ? "grid-cols-2" : "grid-cols-3";
+  // gap-2 between tiles — must match the gap classes on the gallery rows.
+  const layout = galleryLayout(shown.length, area.w, area.h, 8);
 
   return (
     <div className="fixed inset-0 z-[60] flex flex-col bg-slate-950 text-white" role="dialog" aria-modal="true" aria-label={`Meeting: ${meeting.title}`}>
@@ -508,42 +561,59 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
               <VolumeX className="h-4 w-4" aria-hidden /> Your browser muted the call's sound — click to enable audio
             </button>
           ) : null}
-          {sharingTile ? (
-            // Screen-share stage: the shared screen takes the main view,
-            // everyone's camera stays visible in the strip below.
-            <div className="flex min-h-0 flex-1 flex-col p-3">
-              <div className="min-h-0 flex-1">
-                <VideoStage tile={sharingTile} />
-              </div>
-              <div className="mt-2 flex shrink-0 gap-2 overflow-x-auto pb-1">
-                {tiles
-                  .filter((t) => t.identity !== sharingTile.identity)
-                  .map((t) => (
-                    <div key={t.identity} className="w-44 shrink-0">
-                      <VideoTile tile={t} localMicOn={micOn} compact />
-                    </div>
-                  ))}
-              </div>
-            </div>
-          ) : (
-            <div className={cn("grid min-h-0 flex-1 content-start gap-2 overflow-auto p-3", gridCols)}>
-              {connectError ? (
-                <div className="col-span-full flex flex-col items-center justify-center gap-3 rounded-xl border border-red-400/30 bg-red-950/30 px-5 py-8 text-center">
-                  <WifiOff className="h-8 w-8 text-red-400" aria-hidden />
-                  <p className="max-w-md text-sm font-medium text-red-100">Could not join the call</p>
-                  <p className="max-w-md text-xs leading-relaxed text-white/60">{connectError}</p>
-                  <button onClick={onClosed} className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-white/80 hover:bg-white/10">
-                    Close
-                  </button>
+          {/* Measured wrapper (ResizeObserver → square tile sizing). One
+              element for both modes so the observer never detaches. */}
+          <div ref={areaRef} className="flex min-h-0 flex-1 flex-col p-3">
+            {sharingTile ? (
+              // Screen-share stage: the shared screen takes the main view,
+              // everyone's camera stays visible in the strip below.
+              <>
+                <div className="min-h-0 flex-1">
+                  <VideoStage tile={sharingTile} />
                 </div>
-              ) : connecting && tiles.length <= 1 ? (
-                <div className="flex items-center justify-center py-10 text-sm text-white/60">Connecting to the meeting…</div>
-              ) : null}
-              {shown.map((t) => (
-                <VideoTile key={t.identity} tile={t} localMicOn={micOn} />
-              ))}
-            </div>
-          )}
+                <div className="mt-2 flex shrink-0 gap-2 overflow-x-auto pb-1">
+                  {tiles
+                    .filter((t) => t.identity !== sharingTile.identity)
+                    .map((t) => (
+                      <div key={t.identity} className="w-44 shrink-0">
+                        <VideoTile tile={t} localMicOn={micOn} compact />
+                      </div>
+                    ))}
+                </div>
+              </>
+            ) : (
+              /* Teams gallery: fixed-size squares in explicitly chunked rows —
+                 deterministic columns, partial last row centered, rows
+                 centered vertically. Re-measures as attendees join/leave. */
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-hidden">
+                {connectError ? (
+                  <div className="flex w-full max-w-xl flex-col items-center justify-center gap-3 rounded-xl border border-red-400/30 bg-red-950/30 px-5 py-8 text-center">
+                    <WifiOff className="h-8 w-8 text-red-400" aria-hidden />
+                    <p className="max-w-md text-sm font-medium text-red-100">Could not join the call</p>
+                    <p className="max-w-md text-xs leading-relaxed text-white/60">{connectError}</p>
+                    <button onClick={onClosed} className="rounded-full border border-white/20 px-4 py-1.5 text-xs text-white/80 hover:bg-white/10">
+                      Close
+                    </button>
+                  </div>
+                ) : connecting && tiles.length <= 1 ? (
+                  <div className="flex w-full items-center justify-center py-10 text-sm text-white/60">Connecting to the meeting…</div>
+                ) : null}
+                {layout
+                  ? Array.from({ length: Math.ceil(shown.length / layout.cols) }, (_, i) =>
+                      shown.slice(i * layout.cols, (i + 1) * layout.cols),
+                    ).map((row, i) => (
+                      <div key={i} className="flex shrink-0 justify-center gap-2">
+                        {row.map((t) => (
+                          <VideoTile key={t.identity} tile={t} localMicOn={micOn} size={layout.size} />
+                        ))}
+                      </div>
+                    ))
+                  : shown.map((t) => (
+                      <VideoTile key={t.identity} tile={t} localMicOn={micOn} />
+                    ))}
+              </div>
+            )}
+          </div>
           {tiles.length > 1 && !sharingTile ? (
             <div className="flex shrink-0 justify-center gap-2 pb-2">
               <button
@@ -591,12 +661,19 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
               <div ref={bottomRef} />
             </div>
             <div className="flex gap-2 border-t border-white/10 p-2">
-              <Input
+              {/* Plain input, NOT the shared <Input>: that component bakes in
+                  bg-surface-sunken + focus-visible:bg-surface, which resolve to
+                  the LIGHT theme's white surface inside this dark overlay — the
+                  typed text was white-on-white. Explicit dark classes here have
+                  no competing base styles to lose to. */}
+              <input
+                type="text"
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") void sendChat(); }}
                 placeholder="Message everyone…"
-                className="border-white/20 bg-white/10 text-white placeholder:text-white/40"
+                aria-label="Message everyone"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-white/15 bg-white/10 px-3 text-sm text-white placeholder:text-white/40 outline-none transition-colors focus:border-primary/60 focus:bg-white/15"
               />
               <Button size="icon" onClick={() => void sendChat()} aria-label="Send message">
                 <Send className="h-4 w-4" aria-hidden />
