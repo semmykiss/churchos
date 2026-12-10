@@ -596,8 +596,15 @@ export async function cancelMeeting(user: SessionUser, meetingId: string, meta: 
 /** Join: authorization → waiting room → participant row. Token comes from the token endpoint. */
 /** Permanently remove a meeting (host or meeting admin). Joins are rejected first. */
 export async function deleteMeeting(user: SessionUser, meetingId: string, meta: { ip?: string; userAgent?: string }) {
-  const { meeting, isHost } = await loadVisibleMeeting(user, meetingId);
-  if (!isHost && !can(user, "meetings.admin")) throw forbidden("Only the host or an administrator can delete this meeting.");
+  // loadVisibleMeeting hides cancelled meetings from joins, but a cancelled
+  // meeting is exactly what a host most often wants to delete - so look it up
+  // directly and never reveal it to anyone but the host or an admin.
+  const meeting = await db.meeting.findFirst({
+    where: { id: meetingId, orgId: user.orgId },
+    include: { participants: true },
+  });
+  const isHost = meeting?.createdByMembershipId === user.membershipId;
+  if (!meeting || (!isHost && !can(user, "meetings.admin"))) throw notFound("Meeting not found.");
   if (meeting.status === "ongoing") throw badRequest("End the meeting before deleting it.");
   // Participants, chat and recordings cascade with the meeting row.
   await db.meeting.delete({ where: { id: meetingId } });
