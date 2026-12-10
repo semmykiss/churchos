@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import type { MeetingDetailDTO, MeetingChatMessageDTO } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { X, Mic, MicOff, Video as VideoIcon, VideoOff, MonitorUp, LogOut, Users, MessageSquare, Hand, Crown, Wifi, WifiOff, Send, VolumeX } from "lucide-react";
+import { X, Mic, MicOff, Video as VideoIcon, VideoOff, MonitorUp, LogOut, Users, MessageSquare, Hand, Crown, Wifi, WifiOff, Send, VolumeX, UserPlus, Copy, Check, Share2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -47,6 +47,107 @@ interface Tile {
   handRaised: boolean;
 }
 
+// NOTE: these tile components are deliberately at MODULE scope. Declaring them inside MeetingRoom creates a new component type on every render, which remounts every <video>/<audio> element (the meeting video flicker).
+
+// Remote microphones are rendered once, outside the tile/grid tree, so audio
+// keeps flowing even when a participant's tile moves (screen-share stage).
+function RemoteAudio({ tile }: { tile: Tile }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    const track = tile.micPub?.track;
+    if (!el || !track || tile.isLocal) return;
+    void track.attach(el);
+    return () => {
+      track.detach(el);
+    };
+  }, [tile.micPub, tile.isLocal]);
+
+  if (tile.isLocal || !tile.micPub?.track) return null;
+  return <audio ref={audioRef} autoPlay className="hidden" />;
+}
+
+// ── video tile ─────────────────────────────────────────────────────────────
+function VideoTile({ tile, localMicOn, compact = false }: { tile: Tile; localMicOn: boolean; compact?: boolean }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const sharing = !!tile.screenPub && !tile.screenPub.isMuted && !!tile.screenPub.track;
+  const camOnTile = !!tile.camPub && !tile.camPub.isMuted && !!tile.camPub.track;
+  const videoOn = camOnTile;
+  const micMuted = tile.isLocal ? !localMicOn : tile.micPub ? tile.micPub.isMuted : true;
+
+  useEffect(() => {
+    const el = videoRef.current;
+    // Tiles always show the camera; an active screen share moves to the
+    // main stage above the grid so everyone sees it full size.
+    const track = tile.camPub?.track;
+    if (!el || !track || !videoOn) return;
+    void track.attach(el);
+    return () => {
+      track.detach(el);
+    };
+  }, [tile.camPub, videoOn]);
+
+  return (
+    <div
+      className={cn(
+        "relative flex items-center justify-center overflow-hidden rounded-xl border bg-slate-900",
+        compact ? "h-24 w-full" : "min-h-[180px]",
+        tile.speaking ? "border-primary ring-2 ring-primary/60" : "border-white/10",
+      )}
+    >
+      <video ref={videoRef} className={cn("h-full w-full object-cover", videoOn ? "" : "hidden")} muted={tile.isLocal} autoPlay playsInline />
+      {!videoOn ? (
+        <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary/80 text-lg font-semibold text-primary-foreground">
+          {(tile.name || "?").slice(0, 2).toUpperCase()}
+        </span>
+      ) : null}
+      {sharing ? (
+        <span className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-sky-500/90 px-2 py-1 text-[10px] font-semibold text-white">
+          <MonitorUp className="h-3 w-3" aria-hidden /> Sharing screen
+        </span>
+      ) : null}
+      {tile.handRaised ? (
+        <span className={cn("absolute right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-full bg-amber-400 text-slate-900 shadow-lg", sharing ? "top-9" : "top-1.5")} title={`${tile.name} has a question`} aria-label="Hand raised">
+          <Hand className="h-4 w-4" aria-hidden />
+        </span>
+      ) : null}
+      <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1.5 rounded-md bg-black/60 px-2 py-1 text-[11px] text-white">
+        {tile.isHost ? <Crown className="h-3 w-3 text-amber-400" aria-hidden /> : null}
+        <span className="max-w-40 truncate">{tile.name || tile.identity}</span>
+        {micMuted ? <MicOff className="h-3 w-3 text-red-400" aria-hidden /> : null}
+        {tile.handRaised ? <Hand className="h-3 w-3 text-amber-400" aria-hidden /> : null}
+      </div>
+    </div>
+  );
+}
+
+// Full-width stage for an active screen share — like a Zoom/Meet main view.
+function VideoStage({ tile }: { tile: Tile }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const active = !!tile.screenPub && !tile.screenPub.isMuted && !!tile.screenPub.track;
+
+  useEffect(() => {
+    const el = videoRef.current;
+    const track = tile.screenPub?.track;
+    if (!el || !track || !active) return;
+    void track.attach(el);
+    return () => {
+      track.detach(el);
+    };
+  }, [tile.screenPub, active]);
+
+  return (
+    <div className="relative flex h-full min-h-0 w-full items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-slate-900">
+      <video ref={videoRef} className="h-full w-full object-contain" autoPlay playsInline />
+      <div className="absolute bottom-2 left-2 flex items-center gap-1.5 rounded-md bg-black/60 px-2 py-1 text-[11px] font-medium text-white">
+        <MonitorUp className="h-3 w-3" aria-hidden />
+        <span className="max-w-64 truncate">{tile.isLocal ? "You are sharing a screen" : `${tile.name} is sharing a screen`}</span>
+      </div>
+    </div>
+  );
+}
+
 export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, onClosed, guestMode = false }: Props) {
   const roomRef = useRef<Room | null>(null);
   const wasConnectedRef = useRef(false);
@@ -62,6 +163,10 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
   const [handRaised, setHandRaised] = useState(false);
   const [hands, setHands] = useState<Record<string, boolean>>({});
   const handsRef = useRef<Record<string, boolean>>({});
+  // Latest speaking identity for event handlers registered once at connect —
+  // reading React state inside them would be stale and wipe the speaking
+  // ring on every TrackSubscribed/Muted refresh.
+  const speakingRef = useRef<string | null>(null);
   const [view, setView] = useState<"gallery" | "speaker">("gallery");
   const [showChat, setShowChat] = useState(false);
   const [showParticipants, setShowParticipants] = useState(false);
@@ -70,6 +175,10 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [participants, setParticipants] = useState<MeetingDetailDTO["participants"]>(detail.participants);
   const [waitCount, setWaitCount] = useState(detail.participants.filter((p) => p.status === "waiting").length);
+  const [showInvite, setShowInvite] = useState(false);
+  // Local mirror of meeting.guestAccess — the host can turn it on from the
+  // invite dialog mid-call without a full detail refetch.
+  const [guestAccessOn, setGuestAccessOn] = useState(detail.meeting.guestAccess);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const isHost = detail.isHost;
@@ -130,8 +239,7 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
 
   // Keep tile badges in sync with the shared hand state.
   useEffect(() => {
-    if (roomRef.current) refresh(roomRef.current, speakingId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (roomRef.current) refresh(roomRef.current, speakingRef.current);
   }, [hands]);
 
   // ── connect ────────────────────────────────────────────────────────────────
@@ -139,14 +247,19 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
     const room = new Room({ adaptiveStream: true, dynacast: true });
     roomRef.current = room;
 
-    const refreshNow = () => refresh(room, speakingId);
+    const refreshNow = () => refresh(room, speakingRef.current);
     const onDC = (payload: Uint8Array) => {
       try {
         const evt = JSON.parse(new TextDecoder().decode(payload)) as {
           type: string; msg?: MeetingChatMessageDTO; name?: string; identity?: string; raised?: boolean;
         };
         if (evt.type === "chat" && evt.msg) {
-          setChat((c) => (c.some((m) => m.id === evt.msg!.id) ? c : [...c, evt.msg!]));
+          // Data-channel messages always come from ANOTHER participant (LiveKit
+          // does not echo to the publisher), so the sender's `mine` flag must
+          // never leak — otherwise their messages render as your own (right-
+          // aligned, no sender name) instead of Teams-style left bubbles.
+          const incoming: MeetingChatMessageDTO = { ...evt.msg, mine: false };
+          setChat((c) => (c.some((m) => m.id === incoming.id) ? c : [...c, incoming]));
         }
         if (evt.type === "hand" && evt.name) {
           const key = evt.identity || evt.name;
@@ -174,8 +287,13 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
     room.on(RoomEvent.ParticipantConnected, refreshNow);
     room.on(RoomEvent.ParticipantDisconnected, refreshNow);
     room.on(RoomEvent.ActiveSpeakersChanged, (speakers: { identity: string }[]) => {
-      setSpeakingId(speakers[0]?.identity ?? null);
-      refresh(room, speakers[0]?.identity ?? null);
+      const id = speakers[0]?.identity ?? null;
+      // Fires many times a second during speech — skip identical updates so
+      // the grid doesn't re-render (and re-border) on no-op events.
+      if (speakingRef.current === id) return;
+      speakingRef.current = id;
+      setSpeakingId(id);
+      refresh(room, id);
     });
     room.on(RoomEvent.DataReceived, onDC);
     // Browsers can block autoplay of remote audio until the user interacts —
@@ -204,6 +322,8 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
         setMicOn(room.localParticipant.isMicrophoneEnabled);
         setCamOn(room.localParticipant.isCameraEnabled);
         setAudioBlocked(!room.canPlaybackAudio);
+        speakingRef.current = null;
+        setSpeakingId(null);
         refresh(room, null);
       })
       .catch((err) => {
@@ -222,7 +342,6 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
       void room.disconnect();
       roomRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ── controls ───────────────────────────────────────────────────────────────
@@ -328,105 +447,6 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
     setChat((c) => [...c, { id: `sys-${Date.now()}`, senderName: "System", kind: "system", body, createdAt: new Date().toISOString(), mine: false }]);
   }
 
-  // Remote microphones are rendered once, outside the tile/grid tree, so audio
-  // keeps flowing even when a participant's tile moves (screen-share stage).
-  function RemoteAudio({ tile }: { tile: Tile }) {
-    const audioRef = useRef<HTMLAudioElement | null>(null);
-
-    useEffect(() => {
-      const el = audioRef.current;
-      const track = tile.micPub?.track;
-      if (!el || !track || tile.isLocal) return;
-      void track.attach(el);
-      return () => {
-        track.detach(el);
-      };
-    }, [tile.micPub, tile.isLocal]);
-
-    if (tile.isLocal || !tile.micPub?.track) return null;
-    return <audio ref={audioRef} autoPlay className="hidden" />;
-  }
-
-  // ── video tile ─────────────────────────────────────────────────────────────
-  function VideoTile({ tile, localMicOn, compact = false }: { tile: Tile; localMicOn: boolean; compact?: boolean }) {
-    const videoRef = useRef<HTMLVideoElement | null>(null);
-    const sharing = !!tile.screenPub && !tile.screenPub.isMuted && !!tile.screenPub.track;
-    const camOnTile = !!tile.camPub && !tile.camPub.isMuted && !!tile.camPub.track;
-    const videoOn = camOnTile;
-    const micMuted = tile.isLocal ? !localMicOn : tile.micPub ? tile.micPub.isMuted : true;
-
-    useEffect(() => {
-      const el = videoRef.current;
-      // Tiles always show the camera; an active screen share moves to the
-      // main stage above the grid so everyone sees it full size.
-      const track = tile.camPub?.track;
-      if (!el || !track || !videoOn) return;
-      void track.attach(el);
-      return () => {
-        track.detach(el);
-      };
-    }, [tile.camPub, videoOn]);
-
-    return (
-      <div
-        className={cn(
-          "relative flex items-center justify-center overflow-hidden rounded-xl border bg-slate-900",
-          compact ? "h-24 w-full" : "min-h-[180px]",
-          tile.speaking ? "border-primary ring-2 ring-primary/60" : "border-white/10",
-        )}
-      >
-        <video ref={videoRef} className={cn("h-full w-full object-cover", videoOn ? "" : "hidden")} muted={tile.isLocal} autoPlay playsInline />
-        {!videoOn ? (
-          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary/80 text-lg font-semibold text-primary-foreground">
-            {(tile.name || "?").slice(0, 2).toUpperCase()}
-          </span>
-        ) : null}
-        {sharing ? (
-          <span className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md bg-sky-500/90 px-2 py-1 text-[10px] font-semibold text-white">
-            <MonitorUp className="h-3 w-3" aria-hidden /> Sharing screen
-          </span>
-        ) : null}
-        {tile.handRaised ? (
-          <span className={cn("absolute right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-full bg-amber-400 text-slate-900 shadow-lg", sharing ? "top-9" : "top-1.5")} title={`${tile.name} has a question`} aria-label="Hand raised">
-            <Hand className="h-4 w-4" aria-hidden />
-          </span>
-        ) : null}
-        <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1.5 rounded-md bg-black/60 px-2 py-1 text-[11px] text-white">
-          {tile.isHost ? <Crown className="h-3 w-3 text-amber-400" aria-hidden /> : null}
-          <span className="max-w-40 truncate">{tile.name || tile.identity}</span>
-          {micMuted ? <MicOff className="h-3 w-3 text-red-400" aria-hidden /> : null}
-          {tile.handRaised ? <Hand className="h-3 w-3 text-amber-400" aria-hidden /> : null}
-        </div>
-      </div>
-    );
-  }
-
-  // Full-width stage for an active screen share — like a Zoom/Meet main view.
-  function VideoStage({ tile }: { tile: Tile }) {
-    const videoRef = useRef<HTMLVideoElement | null>(null);
-    const active = !!tile.screenPub && !tile.screenPub.isMuted && !!tile.screenPub.track;
-
-    useEffect(() => {
-      const el = videoRef.current;
-      const track = tile.screenPub?.track;
-      if (!el || !track || !active) return;
-      void track.attach(el);
-      return () => {
-        track.detach(el);
-      };
-    }, [tile.screenPub, active]);
-
-    return (
-      <div className="relative flex h-full min-h-0 w-full items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-slate-900">
-        <video ref={videoRef} className="h-full w-full object-contain" autoPlay playsInline />
-        <div className="absolute bottom-2 left-2 flex items-center gap-1.5 rounded-md bg-black/60 px-2 py-1 text-[11px] font-medium text-white">
-          <MonitorUp className="h-3 w-3" aria-hidden />
-          <span className="max-w-64 truncate">{tile.isLocal ? "You are sharing a screen" : `${tile.name} is sharing a screen`}</span>
-        </div>
-      </div>
-    );
-  }
-
   // The first active screen share owns the main stage (host tiles listed
   // first via the tiles order — local participant is tiles[0]).
   const sharingTile = tiles.find((t) => !!t.screenPub && !t.screenPub.isMuted && !!t.screenPub.track) ?? null;
@@ -464,6 +484,9 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
           </button>
           <button onClick={() => { setShowChat((v) => !v); setShowParticipants(false); }} aria-label="Chat" className={cn("rounded-lg p-2 hover:bg-white/10", showChat ? "bg-white/10" : "")}>
             <MessageSquare className="h-4 w-4" aria-hidden />
+          </button>
+          <button onClick={() => setShowInvite(true)} aria-label="Invite people" title="Invite people" className="rounded-lg p-2 hover:bg-white/10">
+            <UserPlus className="h-4 w-4" aria-hidden />
           </button>
           <button onClick={onClosed} aria-label="Hide meeting surface" className="rounded-lg p-2 hover:bg-white/10">
             <X className="h-4 w-4" aria-hidden />
@@ -538,17 +561,33 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
           <div className="flex w-80 shrink-0 flex-col border-l border-white/10 bg-slate-900/80">
             <p className="border-b border-white/10 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-white/60">In-meeting chat</p>
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 text-xs">
-              {chat.map((m) => (
-                <div key={m.id} className={cn(m.kind === "system" ? "italic text-white/50" : m.kind === "announcement" ? "rounded-md border border-amber-400/40 bg-amber-400/10 p-2" : m.mine ? "text-right" : "")}>
-                  {m.kind !== "system" ? (
-                    <p className="text-[10px] text-white/50">
-                      {m.senderName} · {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                      {m.kind === "announcement" ? " · announcement" : ""}
-                    </p>
-                  ) : null}
-                  <p className={cn("leading-snug", m.mine && m.kind === "chat" ? "text-sky-300" : "text-white/90")}>{m.body}</p>
-                </div>
-              ))}
+              {/* Teams convention: own messages right-aligned in a solid
+                  bubble, others left with sender name + time above. */}
+              {chat.map((m) => {
+                const time = new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                if (m.kind === "system") {
+                  return <p key={m.id} className="text-center italic text-white/50">{m.body}</p>;
+                }
+                if (m.kind === "announcement") {
+                  return (
+                    <div key={m.id} className="rounded-md border border-amber-400/40 bg-amber-400/10 p-2">
+                      <p className="text-[10px] text-amber-300/80">{m.senderName} · {time} · announcement</p>
+                      <p className="leading-snug text-white/90">{m.body}</p>
+                    </div>
+                  );
+                }
+                return m.mine ? (
+                  <div key={m.id} className="flex flex-col items-end">
+                    <div className="max-w-[85%] rounded-2xl rounded-br-md bg-indigo-500 px-3 py-1.5 text-sm leading-snug text-white shadow-sm">{m.body}</div>
+                    <p className="mt-0.5 px-1 text-[10px] text-white/40">{time}</p>
+                  </div>
+                ) : (
+                  <div key={m.id} className="flex flex-col items-start">
+                    <p className="mb-0.5 px-1 text-[10px] text-white/50">{m.senderName} · {time}</p>
+                    <div className="max-w-[85%] rounded-2xl rounded-bl-md bg-white/10 px-3 py-1.5 text-sm leading-snug text-white/90">{m.body}</div>
+                  </div>
+                );
+              })}
               <div ref={bottomRef} />
             </div>
             <div className="flex gap-2 border-t border-white/10 p-2">
@@ -610,6 +649,18 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
         ) : null}
       </div>
 
+      {/* invite people (external guest link) */}
+      {showInvite ? (
+        <InviteDialog
+          meetingId={meeting.id}
+          title={meeting.title}
+          guestAccess={guestAccessOn}
+          isHost={isHost}
+          onClose={() => setShowInvite(false)}
+          onEnabled={() => setGuestAccessOn(true)}
+        />
+      ) : null}
+
       {/* control bar */}
       <div className="flex shrink-0 items-center justify-center gap-2 border-t border-white/10 px-4 py-3">
         <RoomButton active={micOn} danger={!micOn} onClick={() => void toggleMic()} label={micOn ? "Mute microphone" : "Unmute microphone"}>
@@ -641,6 +692,147 @@ export default function MeetingRoom({ detail, token, wsUrl, identity, onEnded, o
             End
           </button>
         ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * InviteDialog — mid-meeting share sheet. Shows the public guest join link
+ * (/join/<id>) with copy + native share, and lets the host turn guest access
+ * on without leaving the call (enable-only PATCH). Guests enter their name
+ * (+ access code when set) and land in the waiting room when it's enabled.
+ */
+function InviteDialog({ meetingId, title, guestAccess, isHost, onClose, onEnabled }: {
+  meetingId: string;
+  title: string;
+  guestAccess: boolean;
+  isHost: boolean;
+  onClose: () => void;
+  onEnabled: () => void;
+}) {
+  const [origin, setOrigin] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [enabling, setEnabling] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
+
+  const link = origin ? `${origin}/join/${meetingId}` : "";
+
+  async function copyLink() {
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error("Could not copy automatically — select the link and copy it.");
+    }
+  }
+
+  async function shareLink() {
+    if (!link) return;
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: `Join “${title}”`, text: `You're invited to join “${title}”.`, url: link });
+        return;
+      } catch {
+        /* user cancelled or share failed — fall back to copy */
+      }
+    }
+    void copyLink();
+  }
+
+  async function enableGuestAccess() {
+    setEnabling(true);
+    setErr(null);
+    try {
+      await api.patch(`/meetings/${meetingId}`, { guestAccess: true });
+      onEnabled();
+      toast.success("Guest access is on — the link is ready to share.");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not enable guest access.");
+    } finally {
+      setEnabling(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Invite people">
+      <div className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 p-5 shadow-2xl">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold">Invite people</h2>
+            <p className="mt-0.5 text-xs leading-relaxed text-white/60">
+              Share this link with anyone outside the church — they join from their browser, no account needed.
+            </p>
+          </div>
+          <button onClick={onClose} aria-label="Close invite dialog" className="shrink-0 rounded-lg p-1.5 hover:bg-white/10">
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+
+        {/* guest link */}
+        <div className="mt-4 space-y-2">
+          <label htmlFor="invite-link" className="text-[11px] font-medium uppercase tracking-wide text-white/50">Guest join link</label>
+          <div className="flex items-center gap-2">
+            <input
+              id="invite-link"
+              readOnly
+              value={link}
+              onFocus={(e) => e.currentTarget.select()}
+              className="min-w-0 flex-1 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs text-white/90 outline-none focus:border-white/40"
+            />
+            <button
+              onClick={() => void copyLink()}
+              disabled={!link}
+              aria-label="Copy invite link"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/10 transition-colors hover:bg-white/20 disabled:opacity-40"
+            >
+              {copied ? <Check className="h-4 w-4 text-emerald-400" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />}
+            </button>
+            <button
+              onClick={() => void shareLink()}
+              disabled={!link}
+              aria-label="Share invite link"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/10 transition-colors hover:bg-white/20 disabled:opacity-40"
+            >
+              <Share2 className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+        </div>
+
+        {/* guest access state */}
+        {guestAccess ? (
+          <p className="mt-3 rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 text-xs leading-relaxed text-emerald-200">
+            Guest access is <strong>on</strong>. Guests enter their name (and your meeting access code if one is set), then join — or wait in the lobby
+            while the waiting room is active.
+          </p>
+        ) : (
+          <div className="mt-3 space-y-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-200">
+            <p>
+              Guest access is <strong>off</strong> — the link won&apos;t work yet.
+              {isHost ? " Turn it on below to start sharing." : " Only the host can turn it on."}
+            </p>
+            {isHost ? (
+              <button
+                onClick={() => void enableGuestAccess()}
+                disabled={enabling}
+                className="rounded-full bg-amber-400 px-3 py-1.5 text-xs font-semibold text-black transition-colors hover:bg-amber-300 disabled:opacity-60"
+              >
+                {enabling ? "Turning on…" : "Turn on guest access"}
+              </button>
+            ) : null}
+            {err ? <p className="text-red-300">{err}</p> : null}
+          </div>
+        )}
+
+        <p className="mt-3 text-[11px] leading-relaxed text-white/50">
+          Church members keep joining from the Meetings tab in the app — this link is only for external guests.
+        </p>
       </div>
     </div>
   );

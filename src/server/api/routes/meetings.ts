@@ -107,6 +107,7 @@ export function registerMeetingRoutes() {
           scheduledAt: optStr(body?.scheduledAt),
           durationMins: optNum(body?.durationMins),
           waitingRoom: body?.waitingRoom === true ? true : undefined,
+          guestAccess: body?.guestAccess === true ? true : undefined,
           password: body?.password === null ? null : optStr(body?.password),
           recordingEnabled: body?.recordingEnabled === true ? true : undefined,
         },

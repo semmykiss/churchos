@@ -507,7 +507,6 @@ export async function getMeetingDetail(user: SessionUser, meetingId: string) {
 export async function updateMeeting(user: SessionUser, meetingId: string, input: Partial<CreateMeetingInput>, meta: { ip?: string; userAgent?: string }) {
   const { meeting, isHost } = await loadVisibleMeeting(user, meetingId);
   if (!isHost && !can(user, "meetings.admin")) throw forbidden("Only the host or an administrator can edit this meeting.");
-  if (meeting.status !== "scheduled") throw badRequest("Only scheduled meetings can be edited. Cancel and create a new one instead.");
 
   const data: Record<string, unknown> = {};
   if (input.title !== undefined) {
@@ -524,14 +523,26 @@ export async function updateMeeting(user: SessionUser, meetingId: string, input:
   }
   if (input.durationMins !== undefined) data.durationMins = Math.max(5, Math.min(600, Math.floor(Number(input.durationMins)) || 30));
   if (input.waitingRoom !== undefined) data.waitingRoom = input.waitingRoom === true;
+  // Guest access: enable-only via PATCH (turning it on opens the public
+  // /join/<id> link for external invitees; disabling is a host-level action
+  // covered by cancel/create — keeps the mid-meeting invite flow simple).
+  if (input.guestAccess === true) data.guestAccess = true;
   if (input.password !== undefined) data.password = input.password?.trim() || null;
   if (input.recordingEnabled !== undefined) data.recordingEnabled = input.recordingEnabled === true;
 
   if (Object.keys(data).length === 0) throw badRequest("Nothing to update.");
+  // Status guard: normally only scheduled meetings are editable, but while a
+  // meeting is live we allow the single guestAccess flag so the host can open
+  // the public /join/<id> link for mid-meeting external invites.
+  const guestOnly = meeting.status === "ongoing" && Object.keys(data).length === 1 && data.guestAccess === true;
+  if (meeting.status !== "scheduled" && !guestOnly) {
+    throw badRequest("Only scheduled meetings can be edited. Cancel and create a new one instead.");
+  }
   const updated = await db.meeting.update({ where: { id: meetingId }, data });
 
-  // notify participants about the change (reschedule/update)
-  const userIds = meeting.participants.filter((p) => p.userId && p.userId !== user.userId).map((p) => p.userId!);
+  // notify participants about the change (reschedule/update) — skipped for the
+  // live guest-access toggle (no visible change for existing participants).
+  const userIds = guestOnly ? [] : meeting.participants.filter((p) => p.userId && p.userId !== user.userId).map((p) => p.userId!);
   if (userIds.length) {
     await pushNotifications({
       orgId: user.orgId,
