@@ -394,7 +394,7 @@ export async function createGroup(user: SessionUser, input: { groupId?: string; 
 export async function listMessages(
   user: SessionUser,
   conversationId: string,
-  q: { before?: string; limit?: string },
+  q: { before?: string; after?: string; limit?: string },
 ) {
   const me = requireChatProfile(user);
   const conv = await assertAccess(user, conversationId);
@@ -405,6 +405,25 @@ export async function listMessages(
     const d = new Date(q.before);
     if (isNaN(d.getTime())) throw badRequest("before must be a valid ISO date.");
     before = d;
+  }
+  let after: Date | undefined;
+  if (q.after) {
+    const d = new Date(q.after);
+    if (isNaN(d.getTime())) throw badRequest("after must be a valid ISO date.");
+    after = d;
+  }
+
+  // Polling path (no socket/SSE): return only rows newer than the cursor and
+  // skip the read-state/notification writes here - the client marks the thread
+  // read once it renders the incoming rows.
+  if (after) {
+    const rows = await db.chatMessage.findMany({
+      where: { conversationId: conv.id, deletedAt: null, createdAt: { gt: after } },
+      orderBy: { createdAt: "asc" },
+      take: 100,
+      include: { replyTo: true },
+    });
+    return { items: rows.map((m) => toMessageDTO(m, me)), hasMore: false };
   }
 
   const rows = await db.chatMessage.findMany({
@@ -663,8 +682,148 @@ export async function accessCheck(user: SessionUser, input: { ids?: unknown }) {
       await assertAccess(user, id);
       allowed.push(id);
     } catch {
-      // not accessible — excluded
+      // not accessible - excluded
     }
   }
   return { allowed };
 }
+
+/* ─────────────────── typing + HTTP fallback real-time ─────────────────── */
+
+/**
+ * Serverless hosts (e.g. Vercel) cannot run the socket.io service, so typing
+ * presence and live thread updates also work over plain HTTP:
+ *   • typing is a short-lived heartbeat row in ServerSetting (no migration),
+ *   • the thread streams over SSE and the client can fall back to polling.
+ * The socket service keeps working on self-hosted deployments.
+ */
+const TYPING_TTL_MS = 6000;
+const typingPrefix = (conversationId: string) => `chat-typing:${conversationId}:`;
+
+async function typingRows(conversationId: string, me: string) {
+  const prefix = typingPrefix(conversationId);
+  const rows = await db.serverSetting.findMany({ where: { key: { startsWith: prefix } } });
+  const now = Date.now();
+  const items: { personId: string; name: string }[] = [];
+  for (const row of rows) {
+    try {
+      const v = JSON.parse(row.value) as { name?: string; at?: number };
+      if (!v?.name || !v.at || now - v.at > TYPING_TTL_MS) continue;
+      const personId = row.key.slice(prefix.length);
+      if (personId === me) continue;
+      items.push({ personId, name: v.name });
+    } catch {
+      // malformed heartbeat - ignore
+    }
+  }
+  return items;
+}
+
+/** Heartbeat: mark this user as typing (or clear it) in a conversation. */
+export async function setTyping(user: SessionUser, conversationId: string, typing: boolean) {
+  const me = requireChatProfile(user);
+  await assertAccess(user, conversationId);
+  const key = typingPrefix(conversationId) + me;
+  if (typing) {
+    const value = JSON.stringify({ name: user.name, at: Date.now() });
+    await db.serverSetting.upsert({ where: { key }, update: { value }, create: { key, value } });
+  } else {
+    await db.serverSetting.deleteMany({ where: { key } });
+  }
+  return { ok: true };
+}
+
+/** Who (other than me) is typing right now? */
+export async function listTyping(user: SessionUser, conversationId: string) {
+  const me = requireChatProfile(user);
+  await assertAccess(user, conversationId);
+  return { items: await typingRows(conversationId, me) };
+}
+
+/**
+ * SSE stream for one conversation: new messages + typing changes. Runs for up
+ * to ~50s per connection (serverless function limit), then EventSource-style
+ * clients reconnect with their last cursor.
+ */
+export async function streamConversation(
+  user: SessionUser,
+  conversationId: string,
+  afterIso: string | undefined,
+  signal: AbortSignal,
+): Promise<Response> {
+  const me = requireChatProfile(user);
+  await assertAccess(user, conversationId);
+
+  let cursor = new Date();
+  if (afterIso) {
+    const d = new Date(afterIso);
+    if (!isNaN(d.getTime())) cursor = d;
+  }
+
+  const encoder = new TextEncoder();
+  const startedAt = Date.now();
+  const maxMs = 50_000;
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let closed = false;
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        try { controller.close(); } catch { /* already closed */ }
+      };
+      signal.addEventListener("abort", close, { once: true });
+      const send = (payload: unknown) => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+        } catch {
+          closed = true;
+        }
+      };
+
+      send({ type: "ready" });
+      let lastTyping = "";
+      let lastBeat = Date.now();
+
+      while (!closed && !signal.aborted && Date.now() - startedAt < maxMs) {
+        try {
+          const rows = await db.chatMessage.findMany({
+            where: { conversationId, deletedAt: null, createdAt: { gt: cursor } },
+            orderBy: { createdAt: "asc" },
+            take: 50,
+            include: { replyTo: true },
+          });
+          if (rows.length) {
+            cursor = rows[rows.length - 1].createdAt;
+            send({ type: "messages", items: rows.map((m) => toMessageDTO(m, me)) });
+          }
+          const typing = await typingRows(conversationId, me);
+          const sig = JSON.stringify(typing);
+          if (sig !== lastTyping) {
+            lastTyping = sig;
+            send({ type: "typing", items: typing });
+          }
+          if (Date.now() - lastBeat > 15_000) {
+            lastBeat = Date.now();
+            send({ type: "ping" });
+          }
+        } catch {
+          // transient DB hiccup - keep the stream alive and retry next tick
+        }
+        await new Promise((r) => setTimeout(r, 900));
+      }
+      close();
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      "x-accel-buffering": "no",
+      connection: "keep-alive",
+    },
+  });
+}
+

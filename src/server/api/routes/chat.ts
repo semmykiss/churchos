@@ -1,6 +1,6 @@
 import { route } from "@/server/api/router";
 import * as chat from "@/server/services/chat";
-import { optArr, optStr } from "@/server/api/body";
+import { optArr, optBool, optStr } from "@/server/api/body";
 
 /**
  * Chat routes (thin controllers — all logic in services).
@@ -29,8 +29,27 @@ export function registerChatRoutes() {
     handler: async (ctx) =>
       chat.listMessages(ctx.user!, ctx.params.id, {
         before: ctx.query.get("before") ?? undefined,
+        after: ctx.query.get("after") ?? undefined,
         limit: ctx.query.get("limit") ?? undefined,
       }),
+  });
+
+  // Live thread over SSE when the socket.io service is unavailable (Vercel).
+  route({
+    method: "GET", pattern: "chat/conversations/:id/stream", permission: "comms.chat.use",
+    handler: async (ctx) =>
+      chat.streamConversation(ctx.user!, ctx.params.id, ctx.query.get("after") ?? undefined, ctx.req.signal),
+  });
+
+  // Typing presence heartbeat (works on serverless; mirrored on the socket).
+  route({
+    method: "POST", pattern: "chat/conversations/:id/typing", permission: "comms.chat.use",
+    handler: async (ctx) => chat.setTyping(ctx.user!, ctx.params.id, optBool(ctx.body?.typing) === true),
+  });
+
+  route({
+    method: "GET", pattern: "chat/conversations/:id/typing", permission: "comms.chat.use",
+    handler: async (ctx) => chat.listTyping(ctx.user!, ctx.params.id),
   });
 
   route({

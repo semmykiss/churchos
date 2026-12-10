@@ -14,6 +14,9 @@ import { api } from "@/lib/api";
 
 let socket: Socket | null = null;
 let connecting: Promise<Socket> | null = null;
+// Set when no socket service is reachable at all (e.g. serverless hosting).
+// The UI then uses the SSE/HTTP live fallback instead of retrying forever.
+let unavailable = false;
 
 function gatewayUrl(): string {
   return process.env.NEXT_PUBLIC_CHAT_WS_URL || "/?XTransformPort=3003";
@@ -25,6 +28,7 @@ export function chatSocket(): Socket | null {
 
 export async function getChatSocket(): Promise<Socket> {
   if (socket) return socket;
+  if (unavailable) throw new Error("Chat socket service unavailable");
   if (connecting) return connecting;
 
   connecting = (async () => {
@@ -37,6 +41,23 @@ export async function getChatSocket(): Promise<Socket> {
       reconnectionAttempts: 10,
       reconnectionDelay: 1000,
       timeout: 10000,
+    });
+    // If the service is simply not deployed (e.g. Vercel), stop after a few
+    // attempts and let the SSE fallback own live updates.
+    let failed = 0;
+    let everConnected = false;
+    s.on("connect", () => {
+      everConnected = true;
+      failed = 0;
+    });
+    s.on("connect_error", () => {
+      if (everConnected) return;
+      failed += 1;
+      if (failed >= 3) {
+        unavailable = true;
+        socket = null;
+        s.disconnect();
+      }
     });
     // rotate the ticket on reconnects (cheap; keeps the handshake valid)
     s.on("reconnect_attempt", async () => {
@@ -61,4 +82,5 @@ export async function getChatSocket(): Promise<Socket> {
 export function disconnectChatSocket() {
   socket?.disconnect();
   socket = null;
+  unavailable = false;
 }

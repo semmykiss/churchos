@@ -159,7 +159,7 @@ const TYPE_LABEL: Record<ChatConversationDTO["type"], string> = {
 export default function ChatTab() {
   const qc = useQueryClient();
   const convQ = useApiQuery<ChatConversationsResp>(["chat", "conversations"], "/chat/conversations", {
-    refetchInterval: 45000, // safety net if a socket event is missed
+    refetchInterval: 15000, // safety net if a socket/SSE event is missed
   });
   const conversations = convQ.data?.items ?? [];
   const churchwideAvailable = convQ.data?.churchwideAvailable ?? false;
@@ -177,6 +177,7 @@ export default function ChatTab() {
   const [online, setOnline] = useState<Set<string>>(new Set());
   const [readBy, setReadBy] = useState<Record<string, string>>({}); // personId -> read-at
   const [socketOn, setSocketOn] = useState(false);
+  const [liveOn, setLiveOn] = useState(false); // SSE fallback (serverless hosts)
   const [replyTo, setReplyTo] = useState<ChatReplyToDTO | null>(null);
   const [theme, pickTheme] = useChatTheme();
 
@@ -185,9 +186,12 @@ export default function ChatTab() {
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const activeIdRef = useRef<string | null>(null);
   const meRef = useRef(me);
+  const messagesRef = useRef<ChatMessageDTO[]>([]);
   const lastTypingRef = useRef(0);
+  const typingClearRef = useRef<number | null>(null);
   activeIdRef.current = activeId;
   meRef.current = me;
+  messagesRef.current = messages;
 
   const filtered = useMemo(() => {
     const s = search.trim().toLowerCase();
@@ -328,7 +332,91 @@ export default function ChatTab() {
     };
   }, [qc]);
 
-  /* subscribe to rooms for every visible conversation */
+  /* prune stale typing indicators even without a socket */
+  useEffect(() => {
+    const iv = window.setInterval(() => {
+      setTypingBy((prev) => {
+        const now = Date.now();
+        const next: typeof prev = {};
+        let changed = false;
+        for (const [k, v] of Object.entries(prev)) {
+          if (now - v.at < 6000) next[k] = v;
+          else changed = true;
+        }
+        return changed ? next : prev;
+      });
+    }, 2000);
+    return () => window.clearInterval(iv);
+  }, []);
+
+  /* HTTP/SSE live fallback — serverless hosts can't run the socket service */
+  useEffect(() => {
+    if (!activeId || !me || socketOn) {
+      setLiveOn(false);
+      return;
+    }
+    let closed = false;
+    let es: EventSource | null = null;
+    let retry: number | undefined;
+
+    const connect = () => {
+      if (closed) return;
+      const latest = messagesRef.current[messagesRef.current.length - 1]?.createdAt;
+      const url =
+        `/api/v1/chat/conversations/${activeId}/stream` +
+        (latest ? `?after=${encodeURIComponent(latest)}` : "");
+      es = new EventSource(url);
+      es.onopen = () => setLiveOn(true);
+      es.onerror = () => {
+        setLiveOn(false);
+        es?.close();
+        es = null;
+        if (!closed) retry = window.setTimeout(connect, 3000);
+      };
+      es.onmessage = (ev) => {
+        let data: {
+          type?: string;
+          items?: unknown;
+        };
+        try {
+          data = JSON.parse(ev.data);
+        } catch {
+          return;
+        }
+        if (data.type === "messages" && Array.isArray(data.items)) {
+          const incoming = data.items as ChatMessageDTO[];
+          if (incoming.length) {
+            setMessages((prev) => {
+              const adds = incoming.filter((m) => !prev.some((x) => x.id === m.id));
+              return adds.length ? [...prev, ...adds] : prev;
+            });
+            const fromOthers = incoming.some((m) => m.senderPersonId !== meRef.current?.personId);
+            if (fromOthers && document.hasFocus()) {
+              void api.post(`/chat/conversations/${activeId}/read`).catch(() => {});
+            }
+            void qc.invalidateQueries({ queryKey: ["chat", "conversations"] });
+            void qc.invalidateQueries({ queryKey: ["notifications"] });
+          }
+        } else if (data.type === "typing" && Array.isArray(data.items)) {
+          const items = data.items as { personId: string; name: string }[];
+          setTypingBy(() => {
+            const next: Record<string, { name: string; at: number }> = {};
+            for (const t of items) next[t.personId] = { name: t.name, at: Date.now() };
+            return next;
+          });
+        }
+      };
+    };
+    connect();
+
+    return () => {
+      closed = true;
+      es?.close();
+      if (retry) window.clearTimeout(retry);
+      setLiveOn(false);
+    };
+  }, [activeId, me, socketOn, qc]);
+
   const convIdKey = conversations.map((c) => c.id).join(",");
   useEffect(() => {
     if (!convIdKey) return;
@@ -388,6 +476,11 @@ export default function ChatTab() {
     if (!text || !convId || sending) return;
     setSending(true);
     setDraft("");
+    // stop the typing indicator immediately
+    lastTypingRef.current = 0;
+    const liveSock = chatSocket();
+    if (liveSock?.connected) liveSock.emit("chat:typing", { conversationId: convId, typing: false });
+    else void api.post(`/chat/conversations/${convId}/typing`, { typing: false }).catch(() => {});
     const quoted = replyTo;
     setReplyTo(null);
     if (taRef.current) taRef.current.style.height = "auto";
@@ -467,17 +560,21 @@ export default function ChatTab() {
 
   function onDraftChange(value: string) {
     setDraft(value);
+    if (!activeId) return;
     const s = chatSocket();
-    if (!s || !activeId) return;
+    const notify = (typing: boolean) => {
+      if (s?.connected) s.emit("chat:typing", { conversationId: activeId, typing });
+      else void api.post(`/chat/conversations/${activeId}/typing`, { typing }).catch(() => {});
+    };
     if (value.trim()) {
       const now = Date.now();
       if (now - lastTypingRef.current > 2000) {
         lastTypingRef.current = now;
-        s.emit("chat:typing", { conversationId: activeId, typing: true });
+        notify(true);
       }
     } else {
       lastTypingRef.current = 0;
-      s.emit("chat:typing", { conversationId: activeId, typing: false });
+      notify(false);
     }
   }
 
@@ -598,10 +695,19 @@ export default function ChatTab() {
 
           <div className="flex items-center gap-1.5 border-t px-3 py-2 text-[11px] text-muted-foreground">
             <span
-              className={cn("h-2 w-2 rounded-full", socketOn ? "bg-emerald-500" : "bg-muted-foreground/40")}
+              className={cn(
+                "h-2 w-2 rounded-full",
+                socketOn || liveOn ? "bg-emerald-500" : "bg-muted-foreground/40",
+              )}
               aria-hidden
             />
-            {socketOn ? "Real-time connected" : "Connecting…"}
+            {socketOn
+              ? "Real-time connected"
+              : liveOn
+                ? "Live updates connected"
+                : activeId
+                  ? "Connecting…"
+                  : "Open a chat for live updates"}
           </div>
         </aside>
 
