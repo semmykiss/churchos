@@ -340,7 +340,7 @@ export interface PartnerTenantRow {
   id: string;
   name: string;
   slug: string;
-  /** Canonical tenant URL (https://<slug>.churchos.app). */
+  /** Canonical tenant URL (https://<slug>.<TENANT_URL_BASE>). */
   url: string;
   status: string;
   createdAt: Date;

@@ -11,7 +11,9 @@ import { NextResponse, type NextRequest } from "next/server";
  *   • future strict subdomain↔session binding checks
  *   • the custom-domain upgrade path (Organization.customDomain)
  *
- * DNS: in production, *.churchos.app resolves to this app. In this sandbox
+ * DNS: in production, <slug>.thechurchos.vercel.app resolves to this app
+ * (Vercel's default domain serves tenant labels); *.churchos.app remains the
+ * future custom-domain upgrade path (TENANT_URL_BASE override). In this sandbox
  * every host (localhost, preview URLs) is accepted — an empty/unknown
  * subdomain simply means "no tenant context" and everything behaves as today.
  */

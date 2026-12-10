@@ -63,7 +63,7 @@ export default function SignupSuccess({ data, onDone }: { data: SuccessData; onD
             <CardTitle className="flex items-center gap-2 text-base">
               <Globe className="h-4 w-4 text-primary" /> Your unique church URL
             </CardTitle>
-            <CardDescription>Ready immediately — in production this resolves via <code>*.churchos.app</code> wildcard DNS.</CardDescription>
+            <CardDescription>Ready immediately — the address resolves automatically in production.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="flex items-center gap-2">

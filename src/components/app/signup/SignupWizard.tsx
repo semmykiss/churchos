@@ -8,7 +8,7 @@
  * SignupSuccess. Anti-bot: a hidden honeypot field (CAPTCHA/Turnstile is the
  * production upgrade).
  */
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { api, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -174,6 +174,17 @@ export default function SignupWizard({ onBack }: { onBack: () => void }) {
   // subdomain availability
   const [subBusy, setSubBusy] = useState(false);
   const [subState, setSubState] = useState<{ available: boolean | null; reason: string | null; suggestions: string[] }>({ available: null, reason: null, suggestions: [] });
+
+  // environment-aware tenant address base (production = <slug>.thechurchos.vercel.app,
+  // dev = churchos.app placeholder). Loaded once from the public meta route.
+  const [urlBase, setUrlBase] = useState("churchos.app");
+
+  useEffect(() => {
+    api
+      .get<{ urlBase?: string }>("/tenants/meta")
+      .then((r) => { if (r.urlBase) setUrlBase(r.urlBase); })
+      .catch(() => { /* placeholder base stays */ });
+  }, []);
 
   const set = useCallback(<K extends keyof WizardData>(key: K, value: WizardData[K]) => {
     setData((d) => ({ ...d, [key]: value }));
@@ -398,14 +409,14 @@ export default function SignupWizard({ onBack }: { onBack: () => void }) {
         <div className="min-w-0 flex-1">
           <Card className="border-border/70 shadow-sm">
             <CardContent className="p-5 sm:p-6">
-              {step === 0 ? <IdentityStep data={data} set={set} errors={errors} subBusy={subBusy} subState={subState} onCheckSubdomain={checkSubdomain} onSubdomainEdited={() => setSubState({ available: null, reason: null, suggestions: [] })} onSubdomainPicked={(s) => { setData((d) => ({ ...d, preferredSubdomain: s })); setSubState({ available: true, reason: null, suggestions: [] }); }} /> : null}
+              {step === 0 ? <IdentityStep data={data} set={set} errors={errors} subBusy={subBusy} subState={subState} urlBase={urlBase} onCheckSubdomain={checkSubdomain} onSubdomainEdited={() => setSubState({ available: null, reason: null, suggestions: [] })} onSubdomainPicked={(s) => { setData((d) => ({ ...d, preferredSubdomain: s })); setSubState({ available: true, reason: null, suggestions: [] }); }} /> : null}
               {step === 1 ? <LegalStep data={data} set={set} errors={errors} /> : null}
               {step === 2 ? <TrusteesStep data={data} set={set} setTrustee={setTrustee} errors={errors} /> : null}
               {step === 3 ? <AddressStep data={data} set={set} errors={errors} /> : null}
               {step === 4 ? <BankingStep data={data} set={set} errors={errors} /> : null}
               {step === 5 ? <DataProtectionStep data={data} set={set} errors={errors} /> : null}
               {step === 6 ? <OwnerStep data={data} set={set} errors={errors} /> : null}
-              {step === 7 ? <ReviewStep data={data} goTo={setStep} /> : null}
+              {step === 7 ? <ReviewStep data={data} urlBase={urlBase} goTo={setStep} /> : null}
 
               <Separator className="my-5" />
               <div className="flex items-center justify-between gap-3">
@@ -441,9 +452,10 @@ export default function SignupWizard({ onBack }: { onBack: () => void }) {
 
 type SetFn = <K extends keyof WizardData>(key: K, value: WizardData[K]) => void;
 
-function IdentityStep({ data, set, errors, subBusy, subState, onCheckSubdomain, onSubdomainEdited, onSubdomainPicked }: {
+function IdentityStep({ data, set, errors, subBusy, subState, urlBase, onCheckSubdomain, onSubdomainEdited, onSubdomainPicked }: {
   data: WizardData; set: SetFn; errors: Record<string, string>;
   subBusy: boolean; subState: { available: boolean | null; reason: string | null; suggestions: string[] };
+  urlBase: string;
   onCheckSubdomain: (v: string) => void;
   onSubdomainEdited: () => void;
   onSubdomainPicked: (s: string) => void;
@@ -462,13 +474,13 @@ function IdentityStep({ data, set, errors, subBusy, subState, onCheckSubdomain, 
         </Field>
       </div>
 
-      <Field label="Your unique church URL" error={errors.preferredSubdomain} hint="This is auto-generated from your display name — you can edit it. It becomes {name}.churchos.app and is reserved the moment your account is created.">
+      <Field label="Your unique church URL" error={errors.preferredSubdomain} hint={`This is auto-generated from your display name — you can edit it. It becomes {name}.${urlBase} and is reserved the moment your account is created.`}>
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
-            <Input value={data.preferredSubdomain} placeholder="grace-chapel-abuja" className="pr-32"
+            <Input value={data.preferredSubdomain} placeholder="grace-chapel-abuja" className="pr-52"
               onChange={(e) => { set("preferredSubdomain", e.target.value.toLowerCase()); onSubdomainEdited(); }}
               onBlur={() => onCheckSubdomain(data.preferredSubdomain)} />
-            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">.churchos.app</span>
+            <span className="pointer-events-none absolute right-3 top-1/2 max-w-[60%] -translate-y-1/2 truncate text-[11px] text-muted-foreground">.{urlBase}</span>
           </div>
           <Button type="button" variant="outline" size="sm" onClick={() => onCheckSubdomain(data.preferredSubdomain)} disabled={!data.preferredSubdomain || subBusy}>
             {subBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Globe className="h-4 w-4" />} Check
@@ -819,12 +831,12 @@ function OwnerStep({ data, set, errors }: { data: WizardData; set: SetFn; errors
   );
 }
 
-function ReviewStep({ data, goTo }: { data: WizardData; goTo: (s: number) => void }) {
+function ReviewStep({ data, urlBase, goTo }: { data: WizardData; urlBase: string; goTo: (s: number) => void }) {
   const trustees = data.trustees.filter((t) => t.fullName.trim());
   const rows: { label: string; value: React.ReactNode; step: number }[] = [
     { label: "Display name", value: data.displayName || "—", step: 0 },
     { label: "Registered legal name", value: data.registeredLegalName || "—", step: 0 },
-    { label: "Church URL", value: data.preferredSubdomain ? `${data.preferredSubdomain}.churchos.app` : "Auto-generate", step: 0 },
+    { label: "Church URL", value: data.preferredSubdomain ? `${data.preferredSubdomain}.${urlBase}` : "Auto-generate", step: 0 },
     { label: "Denomination", value: data.denomination || "—", step: 0 },
     { label: "Founded", value: data.foundedOn || "—", step: 0 },
     { label: "CAC number", value: data.cacNumber || "Not yet registered", step: 1 },

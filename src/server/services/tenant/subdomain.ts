@@ -11,7 +11,24 @@ import { db } from "@/server/db";
  *   reservation/history layer (released names are never re-issued).
  */
 
-export const TENANT_URL_BASE = "churchos.app";
+/**
+ * Canonical tenant address base — environment-aware:
+ * • Production (Vercel): `<slug>.thechurchos.vercel.app` — the domain that
+ *   actually resolves today (Vercel's default domain serves tenant labels).
+ * • Local dev / previews: `churchos.app` placeholder (nothing links out there).
+ * Override with the TENANT_URL_BASE env var when the `*.churchos.app`
+ * wildcard DNS (or a custom domain) goes live.
+ */
+function resolveTenantUrlBase(): string {
+  const override = process.env.TENANT_URL_BASE?.trim();
+  if (override) return override.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  const isProduction =
+    process.env.VERCEL_ENV === "production" ||
+    (process.env.NODE_ENV === "production" && !process.env.VERCEL);
+  return isProduction ? "thechurchos.vercel.app" : "churchos.app";
+}
+
+export const TENANT_URL_BASE = resolveTenantUrlBase();
 
 const RESERVED_SUBDOMAINS = new Set([
   // infrastructure

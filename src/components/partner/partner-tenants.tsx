@@ -692,7 +692,7 @@ interface OnboardTenantResponse {
   id: string;
   name: string;
   slug: string;
-  /** Canonical tenant URL (https://<slug>.churchos.app). */
+  /** Canonical tenant URL (https://<slug>.<TENANT_URL_BASE>). */
   url: string;
   /** FULL license key — shown exactly once, right here. */
   licenseKey: string;
@@ -1041,7 +1041,7 @@ function DeleteTenantDialog({ row, onClosed }: { row: PartnerTenantRow; onClosed
         `${preview.donations} giving records and the full accounting ledger`,
         `${preview.users} user account(s), unless they also belong to another church`,
         `${preview.documents} documents, messages, care notes and AI chats`,
-        `${row.slug}.churchos.app will be released for reuse after the recovery window`,
+        `${row.url} will be released for reuse after the recovery window`,
       ];
 
   async function onConfirm(reason: string) {
