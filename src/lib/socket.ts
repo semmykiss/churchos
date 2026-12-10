@@ -22,6 +22,28 @@ function gatewayUrl(): string {
   return process.env.NEXT_PUBLIC_CHAT_WS_URL || "/?XTransformPort=3003";
 }
 
+/**
+ * Same-origin gateway probe: when no chat service is mounted (serverless
+ * hosting), the "gateway" path is just the Next.js app, so a real socket
+ * attempt would spam failed WebSocket handshakes. A single Engine.IO polling
+ * handshake reveals whether the service exists without touching the console.
+ * Explicit NEXT_PUBLIC_CHAT_WS_URL deployments are trusted and skipped.
+ */
+async function socketServiceReachable(): Promise<boolean> {
+  if (process.env.NEXT_PUBLIC_CHAT_WS_URL) return true;
+  try {
+    const url = `${gatewayUrl()}&EIO=4&transport=polling`;
+    const res = await fetch(url, { method: "GET", credentials: "omit", cache: "no-store" });
+    if (!res.ok) return false;
+    const type = res.headers.get("content-type") ?? "";
+    if (!type.includes("text/plain")) return false; // HTML app shell, not Engine.IO
+    const body = await res.text();
+    return body.startsWith("0");
+  } catch {
+    return false;
+  }
+}
+
 export function chatSocket(): Socket | null {
   return socket;
 }
@@ -32,6 +54,10 @@ export async function getChatSocket(): Promise<Socket> {
   if (connecting) return connecting;
 
   connecting = (async () => {
+    if (!(await socketServiceReachable())) {
+      unavailable = true;
+      throw new Error("Chat socket service unavailable");
+    }
     const { ticket } = await api.post<{ ticket: string }>("/chat/socket-ticket");
     const s = io(gatewayUrl(), {
       path: "/",
