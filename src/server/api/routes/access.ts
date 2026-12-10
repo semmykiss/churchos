@@ -1,5 +1,8 @@
 import { route } from "@/server/api/router";
+import { optStr } from "@/server/api/body";
 import * as access from "@/server/services/access";
+import { createMemberInvite, resendMemberInvite } from "@/server/services/member-invites";
+import { appOrigin } from "@/server/api/routes/auth";
 
 /**
  * Access-control routes (thin controllers — all logic in services).
@@ -52,6 +55,23 @@ export function registerAccessRoutes() {
   route({
     method: "POST", pattern: "admin/members", permission: "admin.manage",
     handler: async (ctx) => access.createMember(ctx.user!, ctx.body, meta(ctx)),
+  });
+  // Invite by email — creates/reuses the invited membership and emails a
+  // one-time registration link (falls back to a copyable link when SMTP
+  // isn't configured). See services/member-invites.ts.
+  route({
+    method: "POST", pattern: "admin/members/invites", permission: "admin.manage",
+    handler: async (ctx) =>
+      createMemberInvite(
+        ctx.user!,
+        { email: optStr(ctx.body?.email), roleIds: ctx.body?.roleIds },
+        meta(ctx),
+        appOrigin(ctx.req),
+      ),
+  });
+  route({
+    method: "POST", pattern: "admin/members/:membershipId/resend-invite", permission: "admin.manage",
+    handler: async (ctx) => resendMemberInvite(ctx.user!, ctx.params.membershipId, meta(ctx), appOrigin(ctx.req)),
   });
   route({
     method: "PATCH", pattern: "admin/members/:membershipId/status", permission: "admin.manage",

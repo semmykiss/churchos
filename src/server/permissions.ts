@@ -318,9 +318,28 @@ export function deriveMatrixFromPermissions(perms: string[]): AccessMatrix {
  * Roles with no stored matrix are derived from their permission rows so
  * pre-matrix roles keep working without migration.
  */
+/**
+ * Default self-service bundle for memberships with NO role assigned — the
+ * same bundle the "member" role template and WhatsApp member-scope use
+ * (mirrors DEFAULT_MEMBER_PERMISSIONS in services/whatsapp/member-scope.ts).
+ * Without it a role-less sign-in resolves zero modules and cannot enter the
+ * app at all; with it, a freshly invited member lands on self-service access
+ * until an admin assigns roles. Nothing church-wide is granted here.
+ */
+const ROLE_LESS_PERMISSIONS: readonly Permission[] = [
+  "people.view",
+  "giving.view.own",
+  "giving.give",
+  "portal.use",
+  "comms.chat.use",
+];
+
 export function moduleAccessForRoles(
   roles: { key: string; accessMatrix?: string | null; permissions?: { permission: string }[] }[]
 ): Record<string, number> {
+  // Role-less membership → derive the matrix from the default self-service
+  // bundle so nav matches the flat permissions exactly (see comment above).
+  if (!roles.length) return deriveMatrixFromPermissions([...ROLE_LESS_PERMISSIONS]);
   const matrices: AccessMatrix[] = roles.map((r) => {
     if (r.key === "owner" || (r.permissions ?? []).some((p) => p.permission === "*")) return FULL_MATRIX;
     const stored = parseAccessMatrix(r.accessMatrix);
@@ -402,6 +421,9 @@ function expandPermissionToken(key: string, add: (p: string) => void) {
  * matrix is derived for display, so nothing breaks before an admin saves them.
  */
 export function effectivePermissionsForRoles(roles: RolePermissionShape[]): string[] {
+  // Role-less membership → the default self-service bundle (see
+  // ROLE_LESS_PERMISSIONS above). Roles present → unchanged behaviour.
+  if (!roles.length) return [...ROLE_LESS_PERMISSIONS];
   const out = new Set<string>();
   const add = (p: string) => out.add(p);
   const merged = moduleAccessForRoles(roles);
@@ -478,6 +500,9 @@ export interface SessionUser {
   preferences?: string | null;
   /** True when the account holds a partner-issued temporary password. */
   mustChangePassword?: boolean;
+  /** Set by auth/me for support sessions (amr "impersonation"): the partner's
+   *  label for the banner. Decorative — enforcement is the session's amr. */
+  impersonator?: { label: string } | null;
 }
 
 /** Resolve wildcard patterns: "*" grants everything; "giving.*" grants "giving.view". */

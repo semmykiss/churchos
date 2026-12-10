@@ -26,6 +26,10 @@ export interface SessionUser {
   preferences?: string | null;
   /** True when the account holds a partner-issued temporary password. */
   mustChangePassword?: boolean;
+  /** Present when this is a partner support session (amr "impersonation"):
+   *  the partner's label for the in-app banner. Cosmetic — the server trusts
+   *  only the session's amr, never this value. */
+  impersonator?: { label: string } | null;
 }
 
 /** Granular module access levels — mirrors the server's ACCESS_LEVELS. */
@@ -593,6 +597,8 @@ export const STATUS_LABELS: Record<string, string> = {
   delivered: "Delivered", bounced: "Bounced", failed: "Failed", queued: "Queued",
   active: "Active", paused: "Paused", new: "New", in_progress: "In progress",
   waiting: "Waiting", archived: "Archived", deceased: "Deceased",
+  // Access control — membership lifecycle (invited = registration pending)
+  invited: "Invited",
   // Documents (DMS) workflow + quarantine
   in_review: "In review", published: "Published", quarantined: "Quarantined",
 };

@@ -169,6 +169,7 @@ const STATUS_TONES: Record<string, string> = {
   completed: "success", active: "success", sent: "success", paid: "success",
   // warning
   asked: "warning", pending: "warning", scheduled: "warning", open: "warning", processing: "warning",
+  invited: "warning",
   // danger
   declined: "danger", no_show: "danger", failed: "danger", bounced: "danger", reversed: "danger", overdue: "danger",
   // neutral strong

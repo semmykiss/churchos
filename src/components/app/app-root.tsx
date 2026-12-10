@@ -10,11 +10,13 @@ import dynamic from "next/dynamic";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { SessionUser } from "@/lib/types";
+import { toast } from "sonner";
 import LoginScreen from "@/components/app/login-screen";
 import AppShell from "@/components/app/app-shell";
 import PartnerRoot from "@/components/partner/partner-root";
 import { modulesFor } from "@/components/app/module-registry";
 import { LoadingBlock } from "@/components/app/shared";
+import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { ThemeProvider, useTheme, parseUserTheme } from "@/components/app/theme/theme";
 import { ensureServiceWorker } from "@/components/app/pwa/push";
@@ -98,7 +100,19 @@ function Inner() {
     const params = new URLSearchParams(window.location.search);
     const magic = params.get("magic");
     const reset = params.get("reset");
-    if (magic || reset) window.history.replaceState({}, "", window.location.pathname);
+    const partnerView = params.get("partner");
+    const impNotice = params.get("impersonation");
+    if (magic || reset || partnerView || impNotice) {
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+
+    // Exit-support-session lands here with the partner console deep link —
+    // the partner cookie was never touched, so the console restores itself.
+    if (partnerView === "console") setView("partner");
+    // A failed/expired impersonation ticket redirects back with a notice.
+    if (impNotice === "error") {
+      toast.error("That support sign-in link is invalid or expired. Ask the partner to start again.");
+    }
 
     if (reset) setResetToken(reset);
     if (magic && !magicGuard.current) {
@@ -211,6 +225,22 @@ function Inner() {
   }
 
   const mods = modulesFor(user);
+  // Crash-proofing: a session with zero visible modules (e.g. every module
+  // switched off for the role) must not dereference mods[0].component — show
+  // a clear "no access" state with a way out instead.
+  if (!mods.length) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
+        <p className="font-display text-lg font-bold text-ink">No modules are available on your account yet</p>
+        <p className="max-w-sm text-sm text-ink-muted">
+          Ask a church administrator to assign you a role, then sign in again to see your modules.
+        </p>
+        <Button variant="outline" onClick={() => void logout()}>
+          Sign out
+        </Button>
+      </div>
+    );
+  }
   const Current = (mods.find((m) => m.key === active) ?? mods[0]).component;
 
   return (

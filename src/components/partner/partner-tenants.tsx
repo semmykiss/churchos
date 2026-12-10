@@ -44,7 +44,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  Building2, CheckCircle2, ChevronLeft, ChevronRight, Copy, Eye, KeyRound, Loader2, Mail, MoreHorizontal, Plus,
+  Building2, CheckCircle2, ChevronLeft, ChevronRight, Copy, Eye, KeyRound, Loader2, LogIn, Mail, MoreHorizontal, Plus,
   ScrollText, Search, ShieldCheck, ShieldOff, Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -288,6 +288,7 @@ export default function PartnerTenants({ onManage }: { onManage: (licenseId: str
                             onStatus={(mode) => setStatusAction({ id: t.id, name: t.name, mode })}
                             onDelete={() => setDeleteRow(t)}
                             onResendInvite={() => void resendOwnerInvite(t)}
+                            onImpersonate={() => void impersonateTenant(t)}
                           />
                         </div>
                       </TableCell>
@@ -327,6 +328,7 @@ export default function PartnerTenants({ onManage }: { onManage: (licenseId: str
                     onStatus={(mode) => setStatusAction({ id: t.id, name: t.name, mode })}
                     onDelete={() => setDeleteRow(t)}
                     onResendInvite={() => void resendOwnerInvite(t)}
+                    onImpersonate={() => void impersonateTenant(t)}
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -426,6 +428,7 @@ function TenantActionsMenu({
   onStatus,
   onDelete,
   onResendInvite,
+  onImpersonate,
 }: {
   t: PartnerTenantRow;
   onManageLicense: (licenseId: string) => void;
@@ -433,7 +436,9 @@ function TenantActionsMenu({
   onStatus: (mode: "suspend" | "reactivate") => void;
   onDelete: () => void;
   onResendInvite: () => void;
+  onImpersonate: () => void;
 }) {
+  const canSignIn = t.status === "active" || t.status === "pending_verification";
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -457,6 +462,9 @@ function TenantActionsMenu({
         </DropdownMenuItem>
         <DropdownMenuItem onClick={onViewDetails}>
           <Eye className="h-4 w-4" /> View details
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!canSignIn} onClick={onImpersonate}>
+          <LogIn className="h-4 w-4" /> Log in as tenant admin…
         </DropdownMenuItem>
         {t.onboarding === "invited" ? (
           <DropdownMenuItem onClick={onResendInvite}>
@@ -584,6 +592,24 @@ async function resendOwnerInvite(t: PartnerTenantRow): Promise<void> {
     }
   } catch (err) {
     toast.error(err instanceof Error ? err.message : "Could not resend the invite.");
+  }
+}
+
+/**
+ * Support sign-in: request a one-time ticket, then hand the browser to the
+ * accept URL — the partner console navigates away and the tenant app boots
+ * inside a support session (banner + one-click exit).
+ */
+async function impersonateTenant(t: PartnerTenantRow): Promise<void> {
+  try {
+    const res = await api.post<{ acceptUrl: string; targetName: string }>(
+      `/partner/tenants/${t.id}/impersonate`,
+      {},
+    );
+    toast.info(`Opening ${t.name} as ${res.targetName}…`);
+    window.location.href = res.acceptUrl;
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : "Could not start the support session.");
   }
 }
 

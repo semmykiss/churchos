@@ -34,7 +34,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   CalendarRange, Church, HandCoins, KeyRound, LayoutDashboard, LogOut, MapPin, Menu,
-  QrCode, Search, Settings, UserRound, Users, ChevronDown,
+  QrCode, Search, Settings, ShieldAlert, UserRound, Users, ChevronDown,
 } from "lucide-react";
 import { QrScanDialog } from "@/components/app/events/qr";
 import { OfflineBadge } from "@/components/app/pwa/offline-cache";
@@ -52,6 +52,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
   const [navOpen, setNavOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [exitingSupport, setExitingSupport] = useState(false);
   const [orgLogoUrl, setOrgLogoUrl] = useState<string | null>(null);
   const reduce = useReducedMotion();
   const mods = modulesFor(user);
@@ -80,6 +81,18 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
       setScanOpen(false);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not read that code.");
+    }
+  }
+
+  // Partner support session — end it server-side and return to the console.
+  async function exitSupportSession() {
+    setExitingSupport(true);
+    try {
+      const res = await api.post<{ redirectTo?: string }>("/auth/impersonation/exit", {});
+      window.location.href = res.redirectTo || "/";
+    } catch {
+      toast.error("Could not exit the support session. Try signing out instead.");
+      setExitingSupport(false);
     }
   }
 
@@ -179,7 +192,6 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
       <div className="flex min-w-0 items-center gap-2.5">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-primary text-primary-foreground shadow-sm">
           {orgLogoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
             <img src={orgLogoUrl} alt="" className="h-full w-full object-cover" />
           ) : (
             <Church className="h-4.5 w-4.5" aria-hidden />
@@ -232,6 +244,32 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
       <OfflineBadge />
 
       <div className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col p-3 pb-24 sm:p-4 sm:pb-24 lg:pb-4">
+
+        {/* Partner support session — unmistakable, always visible, one click out.
+            Rendered only when the SERVER verified amr="impersonation" on the
+            session (auth/me), never from client-side guesswork. */}
+        {user.amr === "impersonation" ? (
+          <div
+            role="status"
+            className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-warning/40 bg-warning-bg px-4 py-2.5 text-sm text-warning no-print"
+          >
+            <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden />
+            <p className="min-w-0 flex-1">
+              <span className="font-semibold">Partner support session.</span>{" "}
+              Signed in as {user.name} ({user.email}) on behalf of {user.impersonator?.label ?? "ChurchOS support"} — every action is recorded in the audit log.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 shrink-0 border-warning/40 bg-surface text-ink hover:bg-surface"
+              disabled={exitingSupport}
+              onClick={() => void exitSupportSession()}
+            >
+              {exitingSupport ? "Exiting…" : "Exit support session"}
+            </Button>
+          </div>
+        ) : null}
+
         <div className="flex flex-1 gap-3 sm:gap-4">
 
           {/* ── Desktop sidebar — floating white rounded panel ─────────────── */}

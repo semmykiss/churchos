@@ -17,7 +17,7 @@ import { toast } from "sonner";
 import {
   BarChart3, Bot, BookOpen, CalendarDays, Check, ChevronDown, ChevronRight, CircleHelp, Copy, Eye,
   GitBranch, HandCoins, HandHeart, HeartHandshake, KeyRound, Landmark, LayoutDashboard, Lock,
-  Megaphone, MessageCircle, Pencil, Plus, RotateCcw, Save, ScanLine, Search, ShieldCheck, SlidersHorizontal,
+  Megaphone, Mail, MessageCircle, Pencil, Plus, RotateCcw, Save, ScanLine, Search, ShieldCheck, SlidersHorizontal,
   Sparkles, Trash2, UserPlus, Users as UsersIcon, UsersRound, UserRound, Workflow,
 } from "lucide-react";
 import {
@@ -935,7 +935,7 @@ export function MembersWorkspace({ user, openAdd }: { user: SessionUser; openAdd
   const accessQ = useApiQuery<AccessDTO>(["admin", "access"], "/admin/access");
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
-  const [status, setStatus] = useState<"all" | "active" | "disabled">("all");
+  const [status, setStatus] = useState<"all" | "active" | "invited" | "disabled">("all");
   const [roleFilter, setRoleFilter] = useState("all");
   const [rolesFor, setRolesFor] = useState<MemberRow | null>(null);
   const [addOpen, setAddOpen] = useState(!!openAdd);
@@ -969,12 +969,34 @@ export function MembersWorkspace({ user, openAdd }: { user: SessionUser; openAdd
     onError: (err) => toast.error(errMsg(err)),
   });
 
+  // Re-send a pending invite: new one-time link (the old one stops working).
+  // When SMTP isn't configured the link goes to the clipboard instead.
+  async function resendInvite(m: MemberRow) {
+    try {
+      const r = await api.post<{ link: string; delivered: boolean }>(`/admin/members/${m.membershipId}/resend-invite`, {});
+      if (r.delivered) {
+        toast.success(`Invite re-emailed to ${m.email}.`);
+      } else {
+        try {
+          await navigator.clipboard.writeText(r.link);
+          toast.info("Email not configured — new invite link copied to your clipboard.");
+        } catch {
+          toast.error("Email not configured and the clipboard is unavailable — try again.");
+        }
+      }
+      invalidate();
+    } catch (err) {
+      toast.error(errMsg(err));
+    }
+  }
+
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <MiniStat label="Accounts" value={accessQ.data?.counts.userCount ?? 0} />
         <MiniStat label="Active" value={(membersQ.data?.items ?? []).filter((m) => m.status === "active").length} tone="success" />
-        <MiniStat label="Disabled" value={(membersQ.data?.items ?? []).filter((m) => m.status !== "active").length} tone="warning" />
+        <MiniStat label="Invited" value={(membersQ.data?.items ?? []).filter((m) => m.status === "invited").length} tone="warning" />
+        <MiniStat label="Disabled" value={(membersQ.data?.items ?? []).filter((m) => m.status === "disabled").length} tone="warning" />
       </div>
 
       <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
@@ -985,7 +1007,7 @@ export function MembersWorkspace({ user, openAdd }: { user: SessionUser; openAdd
           </div>
           <select aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value as typeof status)}
             className="h-9 rounded-md border border-input bg-background px-3 text-xs text-ink focus-visible:ring-[3px] focus-visible:ring-ring/40">
-            <option value="all">All statuses</option><option value="active">Active</option><option value="disabled">Disabled</option>
+            <option value="all">All statuses</option><option value="active">Active</option><option value="invited">Invited</option><option value="disabled">Disabled</option>
           </select>
           <select aria-label="Filter by role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}
             className="h-9 max-w-44 rounded-md border border-input bg-background px-3 text-xs text-ink focus-visible:ring-[3px] focus-visible:ring-ring/40">
@@ -1039,7 +1061,11 @@ export function MembersWorkspace({ user, openAdd }: { user: SessionUser; openAdd
                         <DropdownMenuLabel className="truncate">{m.name}</DropdownMenuLabel>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => setRolesFor(m)}><ShieldCheck className="h-4 w-4" /> Assign roles</DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setResetFor(m)}><KeyRound className="h-4 w-4" /> Reset password</DropdownMenuItem>
+                        {m.status === "invited" ? (
+                          <DropdownMenuItem onClick={() => void resendInvite(m)}><Mail className="h-4 w-4" /> Resend invite</DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem onClick={() => setResetFor(m)}><KeyRound className="h-4 w-4" /> Reset password</DropdownMenuItem>
+                        )}
                         <DropdownMenuSeparator />
                         {m.status === "active" ? (
                           <DropdownMenuItem disabled={m.membershipId === user.membershipId} className="text-danger"
@@ -1062,7 +1088,7 @@ export function MembersWorkspace({ user, openAdd }: { user: SessionUser; openAdd
       )}
 
       {rolesFor ? <ManageRolesDialog key={rolesFor.membershipId} member={rolesFor} roles={roles} onClose={() => { setRolesFor(null); invalidate(); }} /> : null}
-      {addOpen ? <AddUserDialog roles={roles} onClose={() => setAddOpen(false)} onCreated={() => { setAddOpen(false); invalidate(); refreshSession(); }} /> : null}
+      {addOpen ? <AddUserDialog roles={roles} onClose={() => setAddOpen(false)} onCreated={() => { setAddOpen(false); invalidate(); refreshSession(); }} onRefresh={() => { invalidate(); refreshSession(); }} /> : null}
       <ResetPasswordDialog member={resetFor} onClose={() => setResetFor(null)} />
     </div>
   );
@@ -1125,8 +1151,8 @@ function ManageRolesDialog({ member, roles, onClose }: { member: MemberRow; role
   );
 }
 
-function AddUserDialog({ roles, onClose, onCreated }: { roles: AccessRole[]; onClose: () => void; onCreated: () => void }) {
-  const [mode, setMode] = useState<"existing" | "new">("existing");
+function AddUserDialog({ roles, onClose, onCreated, onRefresh }: { roles: AccessRole[]; onClose: () => void; onCreated: () => void; onRefresh?: () => void }) {
+  const [mode, setMode] = useState<"existing" | "new" | "invite">("existing");
   const [personSearch, setPersonSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [personId, setPersonId] = useState<string | null>(null);
@@ -1136,6 +1162,7 @@ function AddUserDialog({ roles, onClose, onCreated }: { roles: AccessRole[]; onC
   const [password, setPassword] = useState(randomPassword());
   const [roleIds, setRoleIds] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState(false);
+  const [inviteResult, setInviteResult] = useState<{ link: string; delivered: boolean } | null>(null);
   useEffect(() => { const t = setTimeout(() => setDebounced(personSearch), 300); return () => clearTimeout(t); }, [personSearch]);
   const peopleQ = useApiQuery<Paged<PersonListItem>>(["admin", "person-search", debounced], `/people${qs({ search: debounced, pageSize: 8 })}`,
     { enabled: mode === "existing" && debounced.trim().length >= 2 });
@@ -1143,64 +1170,111 @@ function AddUserDialog({ roles, onClose, onCreated }: { roles: AccessRole[]; onC
   async function submit() {
     setPending(true);
     try {
+      if (mode === "invite") {
+        // Email invite: the invitee opens the one-time link and registers
+        // themselves (name + password they choose); roles apply on accept.
+        const r = await api.post<{ link: string; delivered: boolean }>("/admin/members/invites", { email, roleIds: [...roleIds] });
+        setInviteResult({ link: r.link, delivered: r.delivered });
+        toast.success(r.delivered ? `Invite emailed to ${email}.` : "Invite created — copy the link below.");
+        // Stay OPEN on purpose: the result panel holds the copyable link
+        // (the no-SMTP path), and the admin dismisses it with "Done".
+        onRefresh?.();
+        return;
+      }
       await api.post("/admin/members", mode === "existing"
         ? { personId, email, password, roleIds: [...roleIds] }
         : { firstName, lastName, email, password, roleIds: [...roleIds] });
       toast.success("Account created — share the temporary password securely."); onCreated();
     } catch (err) { toast.error(errMsg(err)); } finally { setPending(false); }
   }
-  const valid = email.trim().length > 3 && password.length >= 8 && (mode === "existing" ? !!personId : !!firstName.trim());
+  const valid = mode === "invite"
+    ? email.trim().includes("@") && email.trim().length > 5
+    : email.trim().length > 3 && password.length >= 8 && (mode === "existing" ? !!personId : !!firstName.trim());
   const candidates = peopleQ.data?.items ?? [];
   const selectedPerson = candidates.find((p) => p.id === personId);
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto scroll-slim sm:max-w-lg">
-        <DialogHeader><DialogTitle>Add a member account</DialogTitle><DialogDescription>Create sign-in access and assign roles. Members can change their password after signing in.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Add a member account</DialogTitle><DialogDescription>Create sign-in access directly, or invite someone by email to register themselves. Roles are assigned either way.</DialogDescription></DialogHeader>
         <div className="space-y-4">
-          <RadioGroup value={mode} onValueChange={(v) => setMode(v as "existing" | "new")} className="flex gap-4">
-            <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="existing" /> Link existing person</label>
-            <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="new" /> Create new person</label>
-          </RadioGroup>
-          {mode === "existing" ? (
-            <div className="space-y-2">
-              <Label htmlFor="member-person-search">Find the person</Label>
-              <Input id="member-person-search" value={personSearch} onChange={(e) => setPersonSearch(e.target.value)} placeholder="Start typing a name…" />
-              {debounced.trim().length >= 2 ? (
-                peopleQ.isLoading ? <LoadingBlock label="Searching…" /> : !candidates.length ? (
-                  <p className="py-2 text-sm text-ink-muted">No people match — switch to “Create new person”.</p>
-                ) : (
-                  <div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-border p-1 scroll-slim">
-                    {candidates.map((p) => (
-                      <button key={p.id} type="button" onClick={() => setPersonId(p.id)}
-                        className={cn("flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left hover:bg-surface-sunken", personId === p.id && "bg-primary/5")}>
-                        <span className="min-w-0"><span className="block truncate text-sm font-medium text-ink">{p.firstName} {p.lastName}</span><span className="block truncate text-xs text-ink-muted">{p.email ?? "no email on file"}</span></span>
-                        {personId === p.id ? <Check className="h-4 w-4 shrink-0 text-success" aria-hidden /> : null}
-                      </button>
-                    ))}
-                  </div>
-                )
-              ) : <p className="text-xs text-ink-muted">Type at least 2 characters to search the directory.</p>}
+          {inviteResult ? (
+            <div className="space-y-3">
+              <Badge variant="outline" className={cn("border-transparent", inviteResult.delivered ? "bg-success-bg text-success" : "bg-warning-bg text-warning")}>
+                {inviteResult.delivered ? "Invite emailed" : "Email not configured — copy the link"}
+              </Badge>
+              <p className="text-sm text-ink">
+                Registration link for <span className="font-medium">{email}</span> — they set their own name and password, then land signed in with the roles you picked.
+              </p>
+              <code className="block break-all rounded-lg border border-border bg-surface-sunken p-3 text-xs text-ink">{inviteResult.link}</code>
+              <p className="text-xs text-ink-muted">The link expires in 7 days and can only be used once. Re-sending from the members list invalidates it.</p>
+              <Button variant="outline" onClick={() => { void navigator.clipboard.writeText(inviteResult.link); toast.success("Invite link copied."); }}>
+                <Copy className="h-4 w-4" aria-hidden /> Copy invite link
+              </Button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5"><Label htmlFor="new-user-first">First name</Label><Input id="new-user-first" value={firstName} onChange={(e) => setFirstName(e.target.value)} /></div>
-              <div className="space-y-1.5"><Label htmlFor="new-user-last">Last name</Label><Input id="new-user-last" value={lastName} onChange={(e) => setLastName(e.target.value)} /></div>
-            </div>
+            <>
+              <RadioGroup value={mode} onValueChange={(v) => { setMode(v as "existing" | "new" | "invite"); setInviteResult(null); }} className="flex flex-wrap gap-4">
+                <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="existing" /> Link existing person</label>
+                <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="new" /> Create new person</label>
+                <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="invite" /> Invite by email</label>
+              </RadioGroup>
+              {mode === "invite" ? (
+                <p className="rounded-lg border border-border bg-surface-sunken px-3 py-2 text-xs text-ink-muted">
+                  We&apos;ll email a one-time registration link. They fill in their name and choose a password — everything else on the profile can wait.
+                </p>
+              ) : mode === "existing" ? (
+                <div className="space-y-2">
+                  <Label htmlFor="member-person-search">Find the person</Label>
+                  <Input id="member-person-search" value={personSearch} onChange={(e) => setPersonSearch(e.target.value)} placeholder="Start typing a name…" />
+                  {debounced.trim().length >= 2 ? (
+                    peopleQ.isLoading ? <LoadingBlock label="Searching…" /> : !candidates.length ? (
+                      <p className="py-2 text-sm text-ink-muted">No people match — switch to “Create new person”.</p>
+                    ) : (
+                      <div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-border p-1 scroll-slim">
+                        {candidates.map((p) => (
+                          <button key={p.id} type="button" onClick={() => setPersonId(p.id)}
+                            className={cn("flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left hover:bg-surface-sunken", personId === p.id && "bg-primary/5")}>
+                            <span className="min-w-0"><span className="block truncate text-sm font-medium text-ink">{p.firstName} {p.lastName}</span><span className="block truncate text-xs text-ink-muted">{p.email ?? "no email on file"}</span></span>
+                            {personId === p.id ? <Check className="h-4 w-4 shrink-0 text-success" aria-hidden /> : null}
+                          </button>
+                        ))}
+                      </div>
+                    )
+                  ) : <p className="text-xs text-ink-muted">Type at least 2 characters to search the directory.</p>}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5"><Label htmlFor="new-user-first">First name</Label><Input id="new-user-first" value={firstName} onChange={(e) => setFirstName(e.target.value)} /></div>
+                  <div className="space-y-1.5"><Label htmlFor="new-user-last">Last name</Label><Input id="new-user-last" value={lastName} onChange={(e) => setLastName(e.target.value)} /></div>
+                </div>
+              )}
+              <div className="space-y-1.5"><Label htmlFor="new-user-email">Sign-in email</Label><Input id="new-user-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@church.org" /></div>
+              {mode !== "invite" ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="new-user-pw">Temporary password</Label>
+                  <div className="flex gap-2"><Input id="new-user-pw" value={password} onChange={(e) => setPassword(e.target.value)} className="font-mono text-xs" /><Button type="button" variant="outline" size="sm" onClick={() => setPassword(randomPassword())}>Generate</Button></div>
+                  <p className="text-xs text-ink-muted">Minimum 8 characters. Share it over a secure channel.</p>
+                </div>
+              ) : null}
+              <div className="space-y-1.5">
+                <Label>Roles ({roleIds.size} selected)</Label>
+                <RoleCheckList roles={roles} selected={roleIds} onToggle={toggleRole} />
+                {[...roleIds].some((id) => roles.find((r) => r.id === id)?.key === "owner") ? <p className="text-xs text-warning">Careful: Owner grants full access, including role management.</p> : null}
+              </div>
+            </>
           )}
-          <div className="space-y-1.5"><Label htmlFor="new-user-email">Sign-in email</Label><Input id="new-user-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@church.org" /></div>
-          <div className="space-y-1.5">
-            <Label htmlFor="new-user-pw">Temporary password</Label>
-            <div className="flex gap-2"><Input id="new-user-pw" value={password} onChange={(e) => setPassword(e.target.value)} className="font-mono text-xs" /><Button type="button" variant="outline" size="sm" onClick={() => setPassword(randomPassword())}>Generate</Button></div>
-            <p className="text-xs text-ink-muted">Minimum 8 characters. Share it over a secure channel.</p>
-          </div>
-          <div className="space-y-1.5">
-            <Label>Roles ({roleIds.size} selected)</Label>
-            <RoleCheckList roles={roles} selected={roleIds} onToggle={toggleRole} />
-            {[...roleIds].some((id) => roles.find((r) => r.id === id)?.key === "owner") ? <p className="text-xs text-warning">Careful: Owner grants full access, including role management.</p> : null}
-          </div>
         </div>
-        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={!valid || pending} onClick={submit}>{pending ? "Creating…" : "Create account"}</Button></DialogFooter>
+        <DialogFooter>
+          {inviteResult ? (
+            <Button onClick={onClose}>Done</Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={onClose}>Cancel</Button>
+              <Button disabled={!valid || pending} onClick={submit}>{pending ? (mode === "invite" ? "Sending…" : "Creating…") : mode === "invite" ? "Send invite" : "Create account"}</Button>
+            </>
+          )}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

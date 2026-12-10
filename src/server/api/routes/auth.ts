@@ -13,6 +13,11 @@ import { rateLimitedDb } from "@/server/services/rate-limit-db";
 import { decryptField } from "@/server/services/tenant/crypto";
 import { verifyTotp, hashRecoveryCode } from "@/server/services/totp";
 import { deliverEmail } from "@/server/services/integrations";
+import {
+  acceptImpersonationTicket, IMPERSONATION_AMR, IMPERSONATOR_COOKIE,
+  impersonatorCookieValue, readImpersonator, partnerConsoleUrl,
+} from "@/server/services/impersonation";
+import { getMemberInvite, acceptMemberInvite } from "@/server/services/member-invites";
 import { randomBytes } from "crypto";
 
 /**
@@ -39,6 +44,21 @@ const DEV_LINKS = process.env.NODE_ENV !== "production";
 /** Session cookie for THIS request — embedded-preview safe (see http.ts). */
 function sessionCookie(sessionId: string, req: Request): string {
   return authCookieHeader(SESSION_COOKIE, sessionId, SESSION_COOKIE_MAX_AGE, isSecureRequest(req));
+}
+
+/** Companion cookie carrying the partner label for the support banner. */
+function impersonatorCookie(label: string, partnerUserId: string, req: Request): string {
+  return authCookieHeader(
+    IMPERSONATOR_COOKIE,
+    impersonatorCookieValue(label, partnerUserId),
+    8 * 3600, // matches the support session lifetime
+    isSecureRequest(req),
+  );
+}
+
+/** Bare redirect (used by the ticket-accept navigation). */
+function redirectTo(path: string): Response {
+  return new Response(null, { status: 302, headers: { Location: path } });
 }
 
 /** Shared, DB-backed throttle for public auth endpoints (survives restarts). */
@@ -83,7 +103,7 @@ async function consumeAuthToken(token: string, purpose: TokenPurpose) {
 }
 
 /** Absolute app origin for links in outbound email. */
-function appOrigin(req: Request): string {
+export function appOrigin(req: Request): string {
   const configured = process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL;
   return (configured || new URL(req.url).origin).replace(/\/+$/, "");
 }
@@ -339,11 +359,109 @@ export function registerAuthRoutes() {
     },
   });
 
+  // ── Partner support sign-in (impersonation) ────────────────────────────────
+  // Two-step ticket exchange so it works regardless of which host the partner
+  // console is served from (cookies are host-scoped). See
+  // services/impersonation.ts for the security properties.
+  route({
+    method: "GET",
+    pattern: "auth/impersonation/accept",
+    isPublic: true,
+    handler: async (ctx) => {
+      if (await rateLimited(`imp_accept|${ctx.ip ?? "unknown"}`, 20, 5 * 60 * 1000)) {
+        return redirectTo("/?impersonation=error");
+      }
+      const result = await acceptImpersonationTicket(ctx.query.get("ticket") ?? "", {
+        ip: ctx.ip ?? undefined,
+        userAgent: ctx.userAgent ?? undefined,
+      });
+      if (!result) return redirectTo("/?impersonation=error");
+      const headers = new Headers({ Location: "/" });
+      headers.append("set-cookie", sessionCookie(result.sessionId, ctx.req));
+      headers.append("set-cookie", impersonatorCookie(result.partnerLabel, result.partnerUserId, ctx.req));
+      return new Response(null, { status: 302, headers });
+    },
+  });
+
+  route({
+    method: "POST",
+    pattern: "auth/impersonation/exit",
+    // Authenticated ON PURPOSE: only the live support session may end itself.
+    handler: async (ctx) => {
+      if (!ctx.user || ctx.user.amr !== IMPERSONATION_AMR) {
+        throw badRequest("No support session to exit.");
+      }
+      await revokeSession(ctx.user.sessionId);
+      const label = readImpersonator(ctx.req)?.label ?? ctx.user.email;
+      await audit({
+        orgId: ctx.user.orgId,
+        actorLabel: label,
+        actorType: "support",
+        action: "auth.impersonate_end",
+        entityType: "user",
+        entityId: ctx.user.userId,
+        ip: ctx.ip,
+        userAgent: ctx.userAgent,
+        requestId: ctx.requestId,
+      });
+      return jsonWithCookies(
+        { ok: true, redirectTo: partnerConsoleUrl() },
+        [
+          ...clearAuthCookieHeaders(SESSION_COOKIE, ctx.req),
+          ...clearAuthCookieHeaders(IMPERSONATOR_COOKIE, ctx.req),
+        ],
+      );
+    },
+  });
+
+  // ── Member invites (accept side; sending lives in the access routes) ──────
+  route({
+    method: "GET",
+    pattern: "auth/invites/:token",
+    isPublic: true,
+    handler: async (ctx) => {
+      // Preview is token-gated (256-bit, unguessable) but throttled anyway so
+      // a stolen link can't be farmed for org/email enumeration at speed.
+      if (await rateLimited(`invite_preview|${ctx.ip ?? "unknown"}`, 30, 5 * 60 * 1000)) {
+        return jsonOk({ valid: false, message: "Too many attempts. Try again in a few minutes." }, { status: 429 });
+      }
+      return getMemberInvite(ctx.params.token);
+    },
+  });
+
+  route({
+    method: "POST",
+    pattern: "auth/invites/:token",
+    isPublic: true,
+    handler: async (ctx) => {
+      if (await rateLimited(`invite_accept|${ctx.ip ?? "unknown"}`, 10, 5 * 60 * 1000)) {
+        return jsonOk({ error: "rate_limited", message: "Too many attempts. Try again in a few minutes." }, { status: 429 });
+      }
+      const result = await acceptMemberInvite(
+        ctx.params.token,
+        { name: optStr(ctx.body?.name), password: optStr(ctx.body?.password) },
+        { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined },
+      );
+      return jsonWithCookies({ user: result.user }, [sessionCookie(result.sessionId, ctx.req)]);
+    },
+  });
+
   route({
     method: "GET",
     pattern: "auth/me",
     permission: "",
     handler: async (ctx) => {
+      // Support sessions carry the partner label for the in-app banner. The
+      // session's `amr` is the server-side truth; the companion cookie only
+      // decorates it (never grants anything on its own).
+      if (ctx.user && ctx.user.amr === IMPERSONATION_AMR) {
+        return {
+          user: {
+            ...ctx.user,
+            impersonator: { label: readImpersonator(ctx.req)?.label ?? "ChurchOS support" },
+          },
+        };
+      }
       return { user: ctx.user };
     },
   });

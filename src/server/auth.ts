@@ -175,6 +175,49 @@ export async function issueSessionForUser(
   };
 }
 
+/**
+ * Create a single-use token whose PURPOSE carries flow-specific context
+ * (`member_invite|<orgId>`, `impersonation|<orgId>|<partnerId>|<label>`).
+ * Only the sha256 hash is stored; the raw value goes out in the link.
+ * Used by flows that own their own token semantics (member invites,
+ * partner impersonation) — the magic-link/reset routes keep createAuthToken.
+ */
+export async function createPurposeToken(userId: string, purpose: string, ttlMs: number): Promise<string> {
+  const token = randomBytes(32).toString("hex");
+  await db.authToken.create({
+    data: { userId, purpose, tokenHash: sha256(token), expiresAt: new Date(Date.now() + ttlMs) },
+  });
+  return token;
+}
+
+/**
+ * Atomically claim a single-use token whose purpose STARTS WITH `prefix`
+ * (callers pass the trailing separator too, e.g. "member_invite|"). Same
+ * double-spend protection as consumeAuthToken: the conditional updateMany
+ * wins for exactly one caller; the loser gets null. Returns the record
+ * (purpose + owning user) or null.
+ */
+export async function claimScopedAuthToken(token: string, prefix: string) {
+  if (!token || token.length > 256) return null;
+  const record = await db.authToken.findFirst({
+    where: {
+      tokenHash: sha256(token),
+      purpose: { startsWith: prefix },
+      usedAt: null,
+      expiresAt: { gt: new Date() },
+    },
+    include: { user: true },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!record || record.user.status !== "active") return null;
+  const claimed = await db.authToken.updateMany({
+    where: { id: record.id, usedAt: null, expiresAt: { gt: new Date() } },
+    data: { usedAt: new Date() },
+  });
+  if (claimed.count === 0) return null;
+  return record;
+}
+
 async function writeLoginAudit(userId: string, email: string, action: string, meta: { ip?: string; userAgent?: string }) {
   const membership = await db.membership.findFirst({ where: { userId } });
   await db.auditLog.create({

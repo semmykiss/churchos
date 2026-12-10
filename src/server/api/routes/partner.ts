@@ -37,6 +37,7 @@ import {
   changeOwnPassword,
 } from "@/server/services/partner-users";
 import type { PartnerPrincipal } from "@/server/partner-auth";
+import { createImpersonationTicket, platformOrigin } from "@/server/services/impersonation";
 
 /**
  * Partner console routes (backend only). All paths are prefixed partner/.
@@ -240,6 +241,30 @@ export function registerPartnerRoutes() {
     handler: async (ctx) => {
       if (!ctx.partner) throw forbidden("Partner principal required.");
       return resetTenantMemberPassword(ctx.params.id, ctx.params.membershipId, actor(ctx));
+    },
+  });
+
+  // Support sign-in: one-time ticket that opens a church session inside the
+  // tenant (target: an active admin — explicit userId or auto-picked owner).
+  // The accept URL completes it on the platform host; see
+  // services/impersonation.ts for the two-step design and audit trail.
+  route({
+    method: "POST",
+    pattern: "partner/tenants/:id/impersonate",
+    partnerPermission: "admin",
+    handler: async (ctx) => {
+      if (!ctx.partner) throw forbidden("Partner principal required."); // router guard guarantees this — belt and braces (B2)
+      const { token, target } = await createImpersonationTicket(
+        ctx.params.id,
+        optStr(ctx.body?.userId),
+        { partnerUserId: ctx.partner.partnerUserId, email: ctx.partner.email },
+      );
+      return {
+        acceptUrl: `${platformOrigin()}/api/v1/auth/impersonation/accept?ticket=${encodeURIComponent(token)}`,
+        targetName: target.name,
+        targetEmail: target.email,
+        expiresInSeconds: 300,
+      };
     },
   });
 
