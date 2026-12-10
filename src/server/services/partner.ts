@@ -6,7 +6,7 @@ import { hashPassword, sha256 } from "@/server/auth";
 import { ApiError, badRequest, conflict, notFound } from "@/server/http";
 import { checkRateDb } from "@/server/services/rate-limit-db";
 import {
-  reserveSubdomainInTx, subdomainAvailable, validateSubdomain,
+  reserveSubdomainInTx, subdomainAvailable, tenantUrl, validateSubdomain,
 } from "@/server/services/tenant/subdomain";
 import { ensureWeeklyBackups, listLatestBackupPerOrg } from "@/server/services/backup";
 
@@ -126,6 +126,16 @@ function slugify(name: string): string {
 export function newLicenseKey(): string {
   const block = () => randomBytes(2).toString("hex").toUpperCase().replace(/[OIL]/g, "X");
   return `GCHMS-${block()}-${block()}-${block()}`;
+}
+
+/**
+ * One-time temporary password for a church account (owner onboarding or a
+ * support-initiated reset). 16 URL-safe characters, shown once to the partner
+ * and never stored in plaintext. The account is always flagged
+ * mustChangePassword so the holder replaces it after signing in.
+ */
+export function generateTempPassword(): string {
+  return randomBytes(12).toString("base64url");
 }
 
 /** Mask a license key for list/detail views: keep the first group and the last, bullets in between. */
@@ -330,6 +340,8 @@ export interface PartnerTenantRow {
   id: string;
   name: string;
   slug: string;
+  /** Canonical tenant URL (https://<slug>.churchos.app). */
+  url: string;
   status: string;
   createdAt: Date;
   plan: string;
@@ -403,6 +415,7 @@ export async function listTenants(opts: { search?: string; status?: string; page
       id: o.id,
       name: o.name,
       slug: o.slug,
+      url: tenantUrl(o.slug),
       status: o.status,
       createdAt: o.createdAt,
       plan: o.license?.plan ?? o.plan,
@@ -460,6 +473,7 @@ export async function getTenant(id: string) {
     id: org.id,
     name: org.name,
     slug: org.slug,
+    url: tenantUrl(org.slug),
     status: org.status,
     timezone: org.timezone,
     currency: org.currency,
@@ -543,6 +557,8 @@ export async function createTenant(input: CreateTenantInput, actor: PartnerActor
     throw conflict("A user with this email already exists. Invitations cannot overwrite existing accounts.");
   }
 
+  const tempPassword = generateTempPassword();
+
   const created = await db.$transaction(async (tx) => {
     const org = await tx.organization.create({
       data: {
@@ -575,12 +591,14 @@ export async function createTenant(input: CreateTenantInput, actor: PartnerActor
       });
     }
     const ownerRole = await tx.role.findFirst({ where: { orgId: org.id, key: "owner" } });
-    // Unusable random password — nobody ever learns it; sign-in is magic-link only.
+    // Temporary password: handed to the owner by the partner exactly once; the
+    // account must replace it after the first sign-in. The one-time invite link
+    // (issued below) remains an alternative, passwordless entry point.
     const user = await tx.user.create({
       data: {
         email: ownerEmail,
         name: input.owner.name?.trim() || ownerEmail,
-        passwordHash: hashPassword(randomBytes(32).toString("hex")),
+        passwordHash: hashPassword(tempPassword),
         mustChangePassword: true,
       },
     });
@@ -656,17 +674,87 @@ export async function createTenant(input: CreateTenantInput, actor: PartnerActor
     id: created.org.id,
     name: created.org.name,
     slug: created.org.slug,
+    url: tenantUrl(created.org.slug),
     licenseKey: created.license.key, // FULL key — shown exactly once at onboarding
     plan: created.license.plan,
     seats: created.license.seats,
     status: created.license.status,
     expiresAt: created.license.expiresAt,
     inviteLink,
+    tempPassword, // shown once; account is flagged mustChangePassword
   };
 }
 
-export async function setTenantStatus(
-  id: string,
+export interface ResetTenantPasswordResult {
+  membershipId: string;
+  userId: string;
+  name: string;
+  email: string;
+  /** Shown to the partner once; never stored in plaintext or audited. */
+  tempPassword: string;
+}
+
+/**
+ * Support-initiated password reset for a church member. Generates a fresh
+ * temporary password (returned once), forces a change at the next sign-in,
+ * clears lockout counters and revokes every existing session for that user.
+ * The membership must belong to the tenant in the URL — a partner can never
+ * reset an account in a different church by guessing ids.
+ */
+export async function resetTenantMemberPassword(
+  tenantId: string,
+  membershipId: string,
+  actor: PartnerActor,
+): Promise<ResetTenantPasswordResult> {
+  const membership = await db.membership.findFirst({
+    where: { id: membershipId, orgId: tenantId, org: { deletedAt: null } },
+    include: { user: { select: { id: true, email: true, name: true, status: true } } },
+  });
+  if (!membership) throw notFound("That user does not belong to this church.");
+  if (membership.user.status !== "active") {
+    throw badRequest("This account is not active — reactivate it before resetting the password.");
+  }
+
+  const tempPassword = generateTempPassword();
+  await db.$transaction([
+    db.user.update({
+      where: { id: membership.userId },
+      data: {
+        passwordHash: hashPassword(tempPassword),
+        mustChangePassword: true,
+        failedAttempts: 0,
+        lockedUntil: null,
+      },
+    }),
+    // A reset always signs the member out everywhere.
+    db.session.updateMany({
+      where: { userId: membership.userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    }),
+    db.auditLog.create({
+      data: {
+        orgId: tenantId,
+        actorType: "support",
+        actorLabel: actor.label,
+        action: "partner.tenant_user_password_reset",
+        entityType: "user",
+        entityId: membership.userId,
+        after: JSON.stringify({ membershipId, email: membership.user.email }),
+        ...auditActor(actor),
+      },
+    }),
+  ]);
+
+  return {
+    membershipId: membership.id,
+    userId: membership.userId,
+    name: membership.user.name ?? membership.user.email,
+    email: membership.user.email,
+    tempPassword,
+  };
+}
+
+export async function setTenantStatus(  id: string,
   status: string,
   actor: PartnerActor,
   reason?: string,

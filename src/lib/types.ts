@@ -24,6 +24,8 @@ export interface SessionUser {
   amr: string;
   /** Raw JSON preferences blob (e.g. {"theme":"midnight"}). Optional/additive. */
   preferences?: string | null;
+  /** True when the account holds a partner-issued temporary password. */
+  mustChangePassword?: boolean;
 }
 
 /** Granular module access levels — mirrors the server's ACCESS_LEVELS. */
@@ -695,6 +697,8 @@ export interface PartnerTenantRow {
   id: string;
   name: string;
   slug: string;
+  /** Canonical tenant URL (https://<slug>.churchos.app). */
+  url: string;
   status: string;
   createdAt: string;
   plan: string;
@@ -719,6 +723,8 @@ export interface PartnerTenantDetail {
   id: string;
   name: string;
   slug: string;
+  /** Canonical tenant URL (https://<slug>.churchos.app). */
+  url: string;
   status: string;
   timezone: string;
   currency: string;

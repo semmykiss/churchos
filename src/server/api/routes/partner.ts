@@ -17,6 +17,7 @@ import {
   listTenants,
   getTenant,
   createTenant,
+  resetTenantMemberPassword,
   setTenantStatus,
   tenantDeletePreview,
   softDeleteTenant,
@@ -227,6 +228,19 @@ export function registerPartnerRoutes() {
     pattern: "partner/tenants/:id/resend-invite",
     partnerPermission: "write",
     handler: async (ctx) => resendTenantInvite(ctx.params.id, actor(ctx)),
+  });
+
+  // Support-initiated password reset for a church member. Write authority:
+  // returns a one-time temporary password, forces a change at next sign-in and
+  // revokes the member's live sessions.
+  route({
+    method: "POST",
+    pattern: "partner/tenants/:id/users/:membershipId/reset-password",
+    partnerPermission: "write",
+    handler: async (ctx) => {
+      if (!ctx.partner) throw forbidden("Partner principal required.");
+      return resetTenantMemberPassword(ctx.params.id, ctx.params.membershipId, actor(ctx));
+    },
   });
 
   // deletion preview (counts shown in the confirm dialog)

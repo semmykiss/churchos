@@ -88,7 +88,7 @@ export async function login(email: string, password: string, meta: { ip?: string
  * identical membership / license gate. Extracted verbatim from login().
  */
 export async function issueSessionForUser(
-  user: { id: string; email: string; name: string | null; preferences?: string | null },
+  user: { id: string; email: string; name: string | null; preferences?: string | null; mustChangePassword?: boolean },
   amr: "pwd" | "magic" | "totp",
   auditAction: string,
   meta: { ip?: string; userAgent?: string }
@@ -170,6 +170,7 @@ export async function issueSessionForUser(
       moduleAccess,
       amr,
       preferences: user.preferences ?? null,
+      mustChangePassword: user.mustChangePassword ?? false,
     },
   };
 }
@@ -284,6 +285,7 @@ export async function getSessionUser(sessionId: string | undefined | null): Prom
     moduleAccess,
     amr: session.amr,
     preferences: session.user.preferences,
+    mustChangePassword: session.user.mustChangePassword,
   };
 }
 

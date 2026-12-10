@@ -476,6 +476,8 @@ export interface SessionUser {
   amr: string;
   /** Raw JSON preferences blob from User (theme etc.). Optional/additive. */
   preferences?: string | null;
+  /** True when the account holds a partner-issued temporary password. */
+  mustChangePassword?: boolean;
 }
 
 /** Resolve wildcard patterns: "*" grants everything; "giving.*" grants "giving.view". */

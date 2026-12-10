@@ -44,7 +44,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  Building2, CheckCircle2, ChevronLeft, ChevronRight, Copy, Eye, KeyRound, Mail, MoreHorizontal, Plus,
+  Building2, CheckCircle2, ChevronLeft, ChevronRight, Copy, Eye, KeyRound, Loader2, Mail, MoreHorizontal, Plus,
   ScrollText, Search, ShieldCheck, ShieldOff, Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -253,7 +253,14 @@ export default function PartnerTenants({ onManage }: { onManage: (licenseId: str
                         >
                           {t.name}
                         </button>
-                        <p className="font-mono text-[11px] text-muted-foreground">{t.slug}</p>
+                        <a
+                          href={t.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block truncate font-mono text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                        >
+                          {t.url}
+                        </a>
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-col items-start gap-1">
@@ -304,7 +311,14 @@ export default function PartnerTenants({ onManage }: { onManage: (licenseId: str
                     >
                       {t.name}
                     </button>
-                    <p className="truncate font-mono text-[11px] text-muted-foreground">{t.slug}</p>
+                    <a
+                      href={t.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block max-w-full truncate font-mono text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                    >
+                      {t.url}
+                    </a>
                   </div>
                   <TenantActionsMenu
                     t={t}
@@ -678,6 +692,8 @@ interface OnboardTenantResponse {
   id: string;
   name: string;
   slug: string;
+  /** Canonical tenant URL (https://<slug>.churchos.app). */
+  url: string;
   /** FULL license key — shown exactly once, right here. */
   licenseKey: string;
   plan: string;
@@ -686,6 +702,8 @@ interface OnboardTenantResponse {
   expiresAt: string | null;
   /** One-time owner sign-in link (path, e.g. /?magic=token). */
   inviteLink: string;
+  /** One-time temporary owner password — shown exactly once. */
+  tempPassword: string;
 }
 
 function CreateTenantDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -748,6 +766,22 @@ function CreateTenantDialog({ open, onOpenChange }: { open: boolean; onOpenChang
       .catch(() => toast.error("Could not access the clipboard."));
   }
 
+  function copyTenantUrl() {
+    if (!onboarded) return;
+    navigator.clipboard
+      .writeText(onboarded.url)
+      .then(() => toast.success("Church URL copied."))
+      .catch(() => toast.error("Could not access the clipboard."));
+  }
+
+  function copyTempPassword() {
+    if (!onboarded) return;
+    navigator.clipboard
+      .writeText(onboarded.tempPassword)
+      .then(() => toast.success("Temporary password copied."))
+      .catch(() => toast.error("Could not access the clipboard."));
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
@@ -795,11 +829,34 @@ function CreateTenantDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                 <CheckCircle2 className="h-5 w-5 text-success" aria-hidden /> Church onboarded
               </DialogTitle>
               <DialogDescription>
-                {onboarded.name} is ready. Copy the invite link to hand to the owner, and store the license key now.
+                {onboarded.name} is ready at its own address. Copy the owner&apos;s temporary password (or the one-time
+                invite link), and store the license key now.
               </DialogDescription>
             </DialogHeader>
 
             <div className="space-y-3 py-1">
+              <div className="rounded-lg border p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs font-medium text-muted-foreground">Church URL</p>
+                  <Button type="button" size="sm" variant="outline" onClick={copyTenantUrl}>Copy</Button>
+                </div>
+                <p className="mt-1 break-all font-mono text-xs">{onboarded.url}</p>
+                <p className="mt-1.5 text-[11px] text-muted-foreground">
+                  Every tenant has its own address — branding and sign-in are scoped to it.
+                </p>
+              </div>
+
+              <div className="rounded-lg border p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs font-medium text-muted-foreground">Owner temporary password (shown only once)</p>
+                  <Button type="button" size="sm" variant="outline" onClick={copyTempPassword}>Copy</Button>
+                </div>
+                <p className="mt-1 break-all font-mono text-xs">{onboarded.tempPassword}</p>
+                <p className="mt-1.5 text-[11px] text-muted-foreground">
+                  Give this to the owner. They set a permanent password after signing in.
+                </p>
+              </div>
+
               <div className="rounded-lg border p-3">
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-xs font-medium text-muted-foreground">Owner invite link (one-time, expires in 24 hours)</p>
@@ -829,8 +886,8 @@ function CreateTenantDialog({ open, onOpenChange }: { open: boolean; onOpenChang
         <DialogHeader>
           <DialogTitle>Onboard a church</DialogTitle>
           <DialogDescription>
-            Creates the tenant (organization, main campus, default roles) and the license in one step. No password is
-            set here — the owner receives a one-time invite link to sign in.
+            Creates the tenant (organization, main campus, default roles) and the license in one step. You&apos;ll get a
+            temporary owner password plus a one-time invite link, and the church gets its own URL.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="grid gap-4 py-1">
@@ -938,7 +995,7 @@ function CreateTenantDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                 autoComplete="email"
                 required
               />
-              <p className="text-[11px] text-muted-foreground">They sign in with a one-time invite link — no password.</p>
+              <p className="text-[11px] text-muted-foreground">A temporary password is generated here, and an invite link is provided too.</p>
             </div>
             <div className="space-y-1.5 sm:col-span-2">
               <Label htmlFor="ct-notes">License notes (optional)</Label>
@@ -1040,14 +1097,55 @@ function TenantDetailDialog({
   onManage: (licenseId: string) => void;
   onRequestStatus: (tenant: { id: string; name: string; status: string }, mode: "suspend" | "reactivate") => void;
 }) {
+  const queryClient = useQueryClient();
   const { data, isLoading, error } = useApiQuery<PartnerTenantDetail>(
     ["partner", "tenant", tenantId],
     `/partner/tenants/${tenantId}`,
     { enabled: !!tenantId },
   );
 
+  const [resetBusyId, setResetBusyId] = useState<string | null>(null);
+  const [resetResult, setResetResult] = useState<{
+    name: string;
+    email: string;
+    tempPassword: string;
+  } | null>(null);
+
+  async function resetPassword(membershipId: string) {
+    if (!data) return;
+    setResetBusyId(membershipId);
+    try {
+      const res = await api.post<{ name: string; email: string; tempPassword: string }>(
+        `/partner/tenants/${data.id}/users/${membershipId}/reset-password`,
+      );
+      setResetResult(res);
+      toast.success(`Temporary password generated for ${res.name}.`);
+      await queryClient.invalidateQueries({ queryKey: ["partner", "tenant", tenantId] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not reset the password.");
+    } finally {
+      setResetBusyId(null);
+    }
+  }
+
+  function copyResetPassword() {
+    if (!resetResult) return;
+    navigator.clipboard
+      .writeText(resetResult.tempPassword)
+      .then(() => toast.success("Temporary password copied."))
+      .catch(() => toast.error("Could not access the clipboard."));
+  }
+
   return (
-    <Dialog open={!!tenantId} onOpenChange={(o) => { if (!o) onClosed(); }}>
+    <Dialog
+      open={!!tenantId}
+      onOpenChange={(o) => {
+        if (!o) {
+          setResetResult(null);
+          onClosed();
+        }
+      }}
+    >
       <DialogContent className="max-h-[88vh] max-w-2xl overflow-y-auto scroll-slim" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>
@@ -1059,7 +1157,15 @@ function TenantDetailDialog({
           </DialogTitle>
           {data ? (
             <DialogDescription>
-              <span className="font-mono text-xs">{data.slug}</span> · {data.timezone} · {data.currency} · onboarded {fmtDateShort(data.createdAt)}
+              <a
+                href={data.url}
+                target="_blank"
+                rel="noreferrer"
+                className="font-mono text-xs hover:text-foreground hover:underline"
+              >
+                {data.url}
+              </a>{" "}
+              · {data.timezone} · {data.currency} · onboarded {fmtDateShort(data.createdAt)}
             </DialogDescription>
           ) : (
             <DialogDescription>Loading tenant details…</DialogDescription>
@@ -1097,11 +1203,49 @@ function TenantDetailDialog({
                       <p className="truncate font-medium">{u.name}</p>
                       <p className="truncate text-xs text-muted-foreground">{u.email} · {u.roles.join(", ") || "no roles"}</p>
                     </div>
-                    <Badge variant="secondary" className="shrink-0">{u.status}</Badge>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Badge variant="secondary">{u.status}</Badge>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-[11px]"
+                        disabled={resetBusyId !== null || u.status !== "active"}
+                        onClick={() => resetPassword(u.membershipId)}
+                        title="Generate a temporary password for this member (support action)"
+                      >
+                        {resetBusyId === u.membershipId ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <KeyRound className="h-3.5 w-3.5" />
+                        )}
+                        Reset
+                      </Button>
+                    </div>
                   </div>
                 ))}
                 {data.users.length === 0 ? <p className="p-2 text-sm text-muted-foreground">No users yet.</p> : null}
               </div>
+
+              {resetResult ? (
+                <div className="mt-2 rounded-lg border border-warning/40 bg-warning/5 p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-xs font-medium">
+                      Temporary password for {resetResult.name}
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <Button type="button" size="sm" variant="outline" onClick={copyResetPassword}>Copy</Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setResetResult(null)}>Dismiss</Button>
+                    </div>
+                  </div>
+                  <p className="mt-1 break-all font-mono text-xs">{resetResult.tempPassword}</p>
+                  <p className="mt-1.5 text-[11px] text-muted-foreground">
+                    Shown once — it is not stored in plaintext or written to the audit trail. The member&apos;s existing
+                    sessions were signed out, and they must set a new password at the next sign-in. Deliver it to{" "}
+                    <b>{resetResult.email}</b> over a secure channel.
+                  </p>
+                </div>
+              ) : null}
             </div>
 
             <div>

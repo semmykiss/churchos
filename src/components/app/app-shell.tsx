@@ -23,6 +23,7 @@ import { useCommandPalette } from "@/components/app/command-palette";
 import { useAiToolSchema } from "@/components/app/ai-assistant/hooks/useAiToolSchema";
 import { ShepherdMark, ShepherdAvatar } from "@/components/app/ai-assistant/shepherd-logo";
 import ProfileDialog from "@/components/app/profile/profile-dialog";
+import ForcedPasswordDialog from "@/components/app/profile/forced-password-dialog";
 import { ThemeSwitcher } from "@/components/app/theme/theme-switcher";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -413,6 +414,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
         </div>
       </div>
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} user={user} />
+      {user.mustChangePassword ? <ForcedPasswordDialog email={user.email} /> : null}
 
       {/* Mobile quick bar — native-app style bottom tabs with a scan action. */}
       <nav
