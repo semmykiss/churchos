@@ -785,6 +785,7 @@ export async function streamConversation(
       send({ type: "ready" });
       let lastTyping = "";
       let lastBeat = Date.now();
+      let deletedCursor = new Date();
 
       while (!closed && !signal.aborted && Date.now() - startedAt < maxMs) {
         try {
@@ -797,6 +798,18 @@ export async function streamConversation(
           if (rows.length) {
             cursor = rows[rows.length - 1].createdAt;
             send({ type: "messages", items: rows.map((m) => toMessageDTO(m, me)) });
+          }
+          // deletions made by other participants (no socket on serverless)
+          const removed = await db.chatMessage.findMany({
+            where: { conversationId, deletedAt: { gt: deletedCursor } },
+            orderBy: { deletedAt: "asc" },
+            select: { id: true, deletedAt: true },
+            take: 100,
+          });
+          if (removed.length) {
+            const newest = removed[removed.length - 1].deletedAt;
+            if (newest) deletedCursor = newest;
+            send({ type: "deleted", ids: removed.map((m) => m.id) });
           }
           const typing = await typingRows(conversationId, me);
           const sig = JSON.stringify(typing);

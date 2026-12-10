@@ -377,6 +377,7 @@ export default function ChatTab() {
         let data: {
           type?: string;
           items?: unknown;
+          ids?: unknown;
         };
         try {
           data = JSON.parse(ev.data);
@@ -404,6 +405,10 @@ export default function ChatTab() {
             for (const t of items) next[t.personId] = { name: t.name, at: Date.now() };
             return next;
           });
+        } else if (data.type === "deleted" && Array.isArray(data.ids)) {
+          const ids = new Set(data.ids.map(String));
+          setMessages((prev) => prev.filter((m) => !ids.has(m.id)));
+          void qc.invalidateQueries({ queryKey: ["chat", "conversations"] });
         }
       };
     };
