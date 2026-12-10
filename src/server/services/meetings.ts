@@ -594,6 +594,26 @@ export async function cancelMeeting(user: SessionUser, meetingId: string, meta: 
 }
 
 /** Join: authorization → waiting room → participant row. Token comes from the token endpoint. */
+/** Permanently remove a meeting (host or meeting admin). Joins are rejected first. */
+export async function deleteMeeting(user: SessionUser, meetingId: string, meta: { ip?: string; userAgent?: string }) {
+  const { meeting, isHost } = await loadVisibleMeeting(user, meetingId);
+  if (!isHost && !can(user, "meetings.admin")) throw forbidden("Only the host or an administrator can delete this meeting.");
+  if (meeting.status === "ongoing") throw badRequest("End the meeting before deleting it.");
+  // Participants, chat and recordings cascade with the meeting row.
+  await db.meeting.delete({ where: { id: meetingId } });
+  await audit({
+    orgId: user.orgId,
+    actor: user,
+    action: "meetings.deleted",
+    entityType: "meeting",
+    entityId: meetingId,
+    before: { title: meeting.title, scheduledAt: meeting.scheduledAt, status: meeting.status },
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  return { ok: true };
+}
+
 export async function joinMeeting(user: SessionUser, meetingId: string, input: { password?: string }, meta: { ip?: string; userAgent?: string }) {
   const { meeting, isHost, mine } = await loadVisibleMeeting(user, meetingId);
   if (meeting.status === "completed") throw badRequest("This meeting has already ended.");

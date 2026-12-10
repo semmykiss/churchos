@@ -49,6 +49,14 @@ export function registerEventRoutes() {
       events.cancelEvent(ctx.user!, ctx.params.id, optStr(ctx.body?.reason), { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined }),
   });
 
+  // Only events with no attendance/registrations/assignments can be deleted -
+  // the service refuses otherwise and points to cancel.
+  route({
+    method: "DELETE", pattern: "events/:id", permission: "events.manage",
+    handler: async (ctx) =>
+      events.deleteEvent(ctx.user!, ctx.params.id, { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined }),
+  });
+
   route({
     method: "POST", pattern: "events/:id/attendance", permission: "groups.attendance",
     handler: async (ctx) => {

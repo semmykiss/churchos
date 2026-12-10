@@ -312,8 +312,9 @@ export async function readBackupFile(
 let weeklyInFlight = false;
 
 /**
- * Weekly auto-backup, lazily triggered (no cron in this build): every ACTIVE
- * org with no backup in the last 7 days gets a JSON snapshot. Bounded to
+ * Weekly auto-backup, lazily triggered when the tenant backup page or the
+ * partner console opens (no scheduler in this build): every ACTIVE org with
+ * no weekly backup in the last 7 days gets a JSON snapshot. Bounded to
  * WEEKLY_BATCH orgs per call so a console open never does heavy IO for long.
  */
 export async function ensureWeeklyBackups(): Promise<number> {

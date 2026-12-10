@@ -194,6 +194,39 @@ export async function cancelEvent(user: SessionUser, eventId: string, reason?: s
   return { ok: true };
 }
 
+/**
+ * Delete an event that leaves no ministry history behind. Attendance,
+ * registrations and volunteer assignments are records of what happened, so an
+ * event carrying any of them can only be cancelled, never deleted. Deleting is
+ * for genuine mistakes (duplicates, test rows) - ticket types, program items
+ * and kiosk sessions are cleaned up with it.
+ */
+export async function deleteEvent(user: SessionUser, eventId: string, meta?: Meta) {
+  const event = await db.event.findFirst({ where: { id: eventId, orgId: user.orgId } });
+  if (!event) throw notFound("Event not found.");
+  const [attendance, registrations, assignments] = await Promise.all([
+    db.attendanceRecord.count({ where: { eventId, orgId: user.orgId } }),
+    db.eventRegistration.count({ where: { eventId, orgId: user.orgId } }),
+    db.assignment.count({ where: { eventId, orgId: user.orgId } }),
+  ]);
+  if (attendance || registrations || assignments) {
+    throw badRequest("This event has attendance, registrations or volunteer assignments. Cancel it instead of deleting it.");
+  }
+  // CheckinSession has no cascade, so clear sessions before the event itself.
+  // Ticket types and program items cascade with the event.
+  await db.$transaction([
+    db.checkinSession.deleteMany({ where: { eventId, orgId: user.orgId } }),
+    db.event.delete({ where: { id: eventId } }),
+  ]);
+  await audit({
+    orgId: user.orgId, actor: user, action: "event.delete",
+    entityType: "event", entityId: eventId,
+    before: { name: event.name, startsAt: event.startsAt, status: event.status },
+    ip: meta?.ip, userAgent: meta?.userAgent,
+  });
+  return { ok: true };
+}
+
 export async function saveEventAttendance(
   user: SessionUser,
   eventId: string,

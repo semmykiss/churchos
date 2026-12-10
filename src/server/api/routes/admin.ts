@@ -110,7 +110,13 @@ export function registerAdminRoutes() {
   // ── tenant data export / backup (self-service) ───────────────────────────
   route({
     method: "GET", pattern: "admin/backups", permission: "admin.view",
-    handler: async (ctx) => ({ items: await backup.listBackupsByOrg(ctx.user!.orgId) }),
+    handler: async (ctx) => {
+      // Lazy weekly job: opening the backup page tops up any org whose last
+      // weekly snapshot is older than seven days (the partner console does the
+      // same), so backups keep running without a scheduler.
+      await backup.ensureWeeklyBackups().catch(() => 0);
+      return { items: await backup.listBackupsByOrg(ctx.user!.orgId) };
+    },
   });
 
   // Running a backup is an admin.manage action (exports everything) and is audited.

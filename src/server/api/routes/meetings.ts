@@ -7,6 +7,7 @@ import {
   createMeeting,
   updateMeeting,
   cancelMeeting,
+  deleteMeeting,
   joinMeeting,
   issueJoinToken,
   guestJoinToken,
@@ -118,6 +119,13 @@ export function registerMeetingRoutes() {
     pattern: "meetings/:id/cancel",
     permission: "",
     handler: async ({ user, params, ip, userAgent }) => cancelMeeting(user!, params.id, meta({ ip, userAgent })),
+  });
+
+  route({
+    method: "DELETE",
+    pattern: "meetings/:id",
+    permission: "",
+    handler: async ({ user, params, ip, userAgent }) => deleteMeeting(user!, params.id, meta({ ip, userAgent })),
   });
 
   route({
