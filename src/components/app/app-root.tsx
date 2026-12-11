@@ -202,10 +202,26 @@ function Inner() {
     );
   }
 
+  // A reset link must always win over an existing session: the holder may be
+  // signed in with a temporary password they no longer have (the app-wide
+  // forced-change dialog is otherwise impossible to escape). Resetting also
+  // revokes every session, so we drop the local session when it completes.
+  if (resetToken) {
+    return (
+      <ResetPasswordScreen
+        token={resetToken}
+        onDone={() => {
+          setResetToken(null);
+          setUser(null);
+          theme.detachUser();
+          queryClient.clear();
+          void api.post("/auth/logout").catch(() => undefined);
+        }}
+      />
+    );
+  }
+
   if (!user) {
-    if (resetToken) {
-      return <ResetPasswordScreen token={resetToken} onDone={() => setResetToken(null)} />;
-    }
     if (view === "signup") {
       return <SignupWizard onBack={() => setView("church")} />;
     }

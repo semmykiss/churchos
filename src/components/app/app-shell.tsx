@@ -501,7 +501,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
         </div>
       </div>
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} user={user} />
-      {user.mustChangePassword ? <ForcedPasswordDialog email={user.email} /> : null}
+      {user.mustChangePassword ? <ForcedPasswordDialog email={user.email} onLogout={onLogout} /> : null}
 
       {/* Mobile quick bar — native-app style bottom tabs with a scan action. */}
       <nav
