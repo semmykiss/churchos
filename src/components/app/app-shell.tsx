@@ -501,7 +501,13 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
         </div>
       </div>
       <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} user={user} />
-      {user.mustChangePassword ? <ForcedPasswordDialog email={user.email} onLogout={onLogout} /> : null}
+      {/* Support sessions must never be forced to change the owner's password:
+          an owner who has not signed in yet still has mustChangePassword set,
+          and the partner does not know (and should not set) their password.
+          The banner's one-click exit is the way out of a support session. */}
+      {user.mustChangePassword && user.amr !== "impersonation" ? (
+        <ForcedPasswordDialog email={user.email} onLogout={onLogout} />
+      ) : null}
 
       {/* Mobile quick bar — native-app style bottom tabs with a scan action. */}
       <nav
