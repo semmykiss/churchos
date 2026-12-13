@@ -71,6 +71,29 @@ const DEFAULT_ANNIVERSARY_TEMPLATE = [
   "{signature}",
 ].join("\n");
 
+/**
+ * Rolling pools of freshly worded wishes. Each person gets a different greeting
+ * on their day (selected by a stable hash of person + type + date), so the
+ * system never sends the same message to everyone or repeats yesterday's wording.
+ * An admin who edits the template in settings always overrides these defaults.
+ */
+const BIRTHDAY_WISHES = [
+  "🎉 *Happy Birthday, {first_name}!* 🎂\n\nThe {church} family celebrates you today. May this new year overflow with God's favour, joy, and fresh grace.\n\n{verse}\n\n{signature}",
+  "🎂 *Another beautiful year, {first_name}!*\n\nWe thank God for your life and the light you bring to {church}. May your days be long, your heart be glad, and your steps be guided.\n\n{verse}\n\n{signature}",
+  "✨ *Happy Birthday, {name}!*\n\nToday we rejoice with you, {first_name}. May the Lord surround you with good friends, sound health and a peace that lasts.\n\n{verse}\n\n{signature}",
+  "🙌 *Celebrating you, {first_name}!*\n\nIt is a joy to have you in the {church} family. May this birthday usher in a season of breakthrough, laughter and answered prayer.\n\n{verse}\n\n{signature}",
+  "🎁 *Happy Birthday, {first_name}!*\n\nMay God's kindness chase you all your days, and may you keep growing in grace, wisdom and joy. We love you dearly.\n\n{verse}\n\n{signature}",
+  "🌿 *A joyful birthday to you, {name}!*\n\nFrom all of us at {church}: may your life bear much fruit, your faith stay strong and your home be filled with gladness.\n\n{verse}\n\n{signature}",
+];
+
+const ANNIVERSARY_WISHES = [
+  "💍 *Happy Wedding Anniversary, {couple}!*\n\nCongratulations on {years} beautiful years of love and covenant. May your home continue to be filled with peace, laughter, and God's presence.\n\n{verse}\n\n{signature}",
+  "❤️ *Happy Anniversary, {couple}!*\n\nToday we celebrate the love God planted in your home. May your bond grow stronger, your joy deeper, and your years many.\n\n{verse}\n\n{signature}",
+  "🕊️ *Celebrating your marriage, {couple}!*\n\nWhat a gift you have been to each other and to {church}. May the Lord keep your love fresh, patient and full of grace.\n\n{verse}\n\n{signature}",
+  "✨ *Happy Anniversary, {name}!*\n\nMay the God who joined you two continue to guide your home with wisdom, laughter and unwavering love.\n\n{verse}\n\n{signature}",
+  "🌿 *Many more years, {couple}!*\n\nWe rejoice with you today. May your marriage be a testimony of faithfulness, warmth and joy in {church} and beyond.\n\n{verse}\n\n{signature}",
+];
+
 const VERSES = [
   "“The Lord bless you and keep you; the Lord make his face shine on you.” — Numbers 6:24–25",
   "“This is the day the Lord has made; let us rejoice and be glad in it.” — Psalm 118:24",
@@ -224,9 +247,18 @@ interface RawCelebrant {
   relationshipsTo: Array<{ toPerson: { firstName: string; lastName: string } | null }>;
 }
 
+function hashByte(key: string): number {
+  return createHash("sha256").update(key).digest()[0];
+}
+
 function pickVerse(key: string): string {
-  const h = createHash("sha256").update(key).digest();
-  return VERSES[h[0] % VERSES.length];
+  return VERSES[hashByte(`verse|${key}`) % VERSES.length];
+}
+
+/** Pick a distinct wish per person/type/day (stable, so re-renders are identical). */
+function pickWish(key: string, type: GreetingType): string {
+  const pool = type === "birthday" ? BIRTHDAY_WISHES : ANNIVERSARY_WISHES;
+  return pool[hashByte(`wish|${key}`) % pool.length];
 }
 
 function fillTemplate(template: string, vars: Record<string, string>): string {
@@ -300,7 +332,11 @@ async function buildGreeting(
   const key = `${person.id}|${type}|${now.dateKey}`;
   const verse = pickVerse(key);
   const signature = fillTemplate(cfg.signature || DEFAULT_SIGNATURE, { church: org.name });
-  const template = type === "birthday" ? cfg.birthdayTemplate : cfg.anniversaryTemplate;
+  const defaultTemplate = type === "birthday" ? DEFAULT_BIRTHDAY_TEMPLATE : DEFAULT_ANNIVERSARY_TEMPLATE;
+  const configured = type === "birthday" ? cfg.birthdayTemplate : cfg.anniversaryTemplate;
+  // Default settings => auto-generate a fresh wish per person/type/day. A custom
+  // template saved by an admin still takes precedence.
+  const template = !configured || configured === defaultTemplate ? pickWish(key, type) : configured;
 
   const text = fillTemplate(template, greetingVars({
     church: org.name, firstName: first, name, couple, age, years,
@@ -619,9 +655,10 @@ export async function renderGreetingCard(
   const accentSoft = isBirthday ? "#fde68a" : "#fecdd3";
   const mainName = isBirthday ? greeting.name : (greeting.coupleName ? `${greeting.name} & ${greeting.coupleName}` : greeting.name);
   const nameLines = wrap(mainName, 17, 2);
+  // The card celebrates the person, not a number — no age/years shown anywhere.
   const sub = isBirthday
-    ? (greeting.age != null ? `Celebrating ${greeting.age} wonderful years` : "A day of joy and thanksgiving")
-    : (greeting.years != null ? `${greeting.years} years of love and covenant` : "A marriage worth celebrating");
+    ? "A day of joy and thanksgiving"
+    : "A lifetime of love and covenant";
   const signature = fillTemplate(cfg.signature || DEFAULT_SIGNATURE, { church: orgName });
 
   // Deterministic scripture, split into text + reference for a designed layout.

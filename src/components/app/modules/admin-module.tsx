@@ -14,8 +14,8 @@ import { ACCESS_LEVELS, fmtDateTime, fmtMoney, type Paged, type PersonListItem, 
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
-  Video, BarChart3, Bot, BookOpen, Building2, CalendarDays, Check, ChevronDown, ChevronRight, Eye, GitBranch, HandCoins,
-  HandHeart, HeartHandshake, KeyRound, Landmark, LayoutDashboard, Lock, Mail, Megaphone, MessageCircle,
+  Video, BarChart3, Bot, BookOpen, Building2, CalendarDays, Check, ChevronDown, ChevronRight, Eye, GitBranch, Globe2, HandCoins,
+  HandHeart, HeartHandshake, KeyRound, Landmark, LayoutDashboard, Lock, Mail, Megaphone, MessageCircle, type LucideIcon,
   MessageSquare, Plus, Pencil, Copy, ScanLine, Send, Settings, Sparkles, Trash2, RotateCcw, Save,
   ShieldCheck, Upload, UserPlus, Users as UsersIcon, UsersRound, UserRound, Workflow,
   History, Database, Plug, Code2,
@@ -101,6 +101,21 @@ function pretty(value: unknown): string {
 /** Ask the app shell to rebuild the session after a settings change. */
 function refreshSession() {
   window.dispatchEvent(new Event("chms:session-refresh"));
+}
+
+/** Compact label/value cell for the organization snapshot strip. */
+function SnapshotItem({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: string }) {
+  return (
+    <div className="flex min-w-0 items-start gap-2.5">
+      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+        <Icon className="h-4 w-4" aria-hidden />
+      </span>
+      <div className="min-w-0">
+        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+        <p className="truncate text-sm font-semibold text-foreground" title={value}>{value || "—"}</p>
+      </div>
+    </div>
+  );
 }
 
 type NavItem = {
@@ -619,47 +634,90 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
     <div className="space-y-4">
       {q.isLoading ? <LoadingBlock /> : q.error ? <ErrorBlock error={q.error} /> : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Card><CardHeader className="pb-1"><CardTitle className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Organization</CardTitle></CardHeader>
-              <CardContent className="text-lg font-semibold">{org?.name ?? "—"}</CardContent></Card>
-            <Card><CardHeader className="pb-1"><CardTitle className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Timezone</CardTitle></CardHeader>
-              <CardContent className="text-lg font-semibold">{org?.timezone ?? "—"}</CardContent></Card>
-            <Card><CardHeader className="pb-1"><CardTitle className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Currency · Plan</CardTitle></CardHeader>
-              <CardContent className="text-lg font-semibold">{org?.currency ?? "—"} · <span className="capitalize">{org?.plan ?? "—"}</span></CardContent></Card>
-            <Card><CardHeader className="pb-1"><CardTitle className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Fiscal year starts</CardTitle></CardHeader>
-              <CardContent className="text-lg font-semibold">Month {org?.fiscalYearStartMonth ?? 1}</CardContent></Card>
-          </div>
+          {/* Organization snapshot — one calm brand header instead of four stacked stat cards */}
+          <Card className="relative overflow-hidden border-border/70 bg-gradient-to-br from-primary/8 via-card to-card">
+            <div className="pointer-events-none absolute -right-12 -top-20 h-52 w-52 rounded-full bg-primary/5 blur-2xl" aria-hidden />
+            <CardContent className="relative p-5 sm:p-6">
+              <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex items-center gap-4">
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border bg-background shadow-sm">
+                    {(logoDraft.trim() || settings?.logoUrl) ? (
+                      <img src={logoDraft.trim() || settings?.logoUrl || ""} alt="Church logo" className="h-full w-full object-contain p-2" />
+                    ) : (
+                      <Building2 className="h-7 w-7 text-primary" aria-hidden />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="truncate text-xl font-semibold tracking-tight">{org?.name ?? "—"}</h2>
+                      <Badge variant="secondary" className="text-[10px] capitalize">{org?.plan ?? "—"}</Badge>
+                    </div>
+                    <p className="mt-0.5 truncate text-sm text-muted-foreground">
+                      {org?.denomination || "Church workspace"}
+                      {org?.primaryCampusName ? ` · ${org.primaryCampusName}` : ""}
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4 lg:min-w-[540px]">
+                  <SnapshotItem icon={Globe2} label="Timezone" value={org?.timezone ?? "—"} />
+                  <SnapshotItem icon={Landmark} label="Currency" value={org?.currency ?? "—"} />
+                  <SnapshotItem icon={CalendarDays} label="Fiscal year" value={org?.fiscalYearStartMonth ? `Month ${org.fiscalYearStartMonth}` : "—"} />
+                  <SnapshotItem icon={ShieldCheck} label="Legal name" value={org?.legalName || "—"} />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base"><Building2 className="h-4 w-4 text-primary" aria-hidden /> Church profile</CardTitle>
+          <Card className="border-border/70">
+            <CardHeader className="flex flex-col gap-3 border-b bg-muted/20 pb-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                  <Building2 className="h-4.5 w-4.5" aria-hidden />
+                </span>
+                <div>
+                  <CardTitle className="text-base">Church profile</CardTitle>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted-foreground">
+                    Identity and branding used across login, public pages, invites and giving cards. Owner-only changes are audited.
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Badge variant="outline" className="text-[10px]">Owner only</Badge>
+                <Button size="sm" variant="outline" disabled={!isOwner || savingProfile} onClick={() => saveProfileMut.mutate()}>
+                  <Save /> {savingProfile ? "Saving…" : "Save profile"}
+                </Button>
+              </div>
             </CardHeader>
-            <CardContent className="space-y-4">
-              <p className="text-sm text-muted-foreground">
-                Display the church profile used across tenant-facing surfaces (branding, public cards, tenant lookups). Only the Owner can change these — audited.
-              </p>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="church-profile-name">Church / organization name</Label>
-                  <Input id="church-profile-name" value={orgDraft.name} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, name: e.target.value })} maxLength={120} placeholder="Grace Chapel" />
+            <CardContent className="space-y-6 pt-5">
+              <section className="space-y-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">Identity</p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="church-profile-name">Church / organization name</Label>
+                    <Input id="church-profile-name" value={orgDraft.name} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, name: e.target.value })} maxLength={120} placeholder="Grace Chapel" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="church-profile-legal">Legal / registered name</Label>
+                    <Input id="church-profile-legal" value={orgDraft.legalName} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, legalName: e.target.value })} maxLength={200} placeholder="Grace Chapel Ministries" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="church-profile-denomination">Denomination</Label>
+                    <Input id="church-profile-denomination" value={orgDraft.denomination} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, denomination: e.target.value })} maxLength={80} placeholder="Non-denominational" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="church-profile-founded">Founded year</Label>
+                    <Input id="church-profile-founded" type="number" min={0} max={9999} value={orgDraft.foundedYear} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, foundedYear: e.target.value })} placeholder="1985" />
+                  </div>
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="church-profile-legal">Legal / registered name</Label>
-                  <Input id="church-profile-legal" value={orgDraft.legalName} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, legalName: e.target.value })} maxLength={200} placeholder="Grace Chapel Ministries" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="church-profile-denomination">Denomination</Label>
-                  <Input id="church-profile-denomination" value={orgDraft.denomination} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, denomination: e.target.value })} maxLength={80} placeholder="Non-denominational" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="church-profile-founded">Founded year</Label>
-                  <Input id="church-profile-founded" type="number" min={0} max={9999} value={orgDraft.foundedYear} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, foundedYear: e.target.value })} placeholder="1985" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="church-profile-pastor-name">Head pastor</Label>
-                  <Input id="church-profile-pastor-name" value={orgDraft.headPastorName} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, headPastorName: e.target.value })} maxLength={120} placeholder="Pastor Ade" />
-                </div>
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+              </section>
+
+              <section className="space-y-3 border-t pt-5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">Leadership</p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="church-profile-pastor-name">Head pastor</Label>
+                    <Input id="church-profile-pastor-name" value={orgDraft.headPastorName} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, headPastorName: e.target.value })} maxLength={120} placeholder="Pastor Ade" />
+                  </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="church-profile-pastor-phone">Head pastor phone</Label>
                     <Input id="church-profile-pastor-phone" value={orgDraft.headPastorPhone} disabled={!isOwner} onChange={(e) => setOrgDraft({ ...orgDraft, headPastorPhone: e.target.value })} maxLength={40} placeholder="+234…" />
@@ -671,58 +729,57 @@ function SettingsTab({ isOwner }: { isOwner: boolean }) {
                   <div className="space-y-1.5">
                     <Label htmlFor="church-profile-campus">Primary campus</Label>
                     <Input id="church-profile-campus" value={org?.primaryCampusName ?? ""} disabled />
-                    <p className="text-xs text-muted-foreground">Campus list management lives with the org/campus record.</p>
+                    <p className="text-xs text-muted-foreground">Managed on the org/campus record.</p>
                   </div>
                 </div>
-              </div>
+              </section>
 
-              <div className="space-y-1.5 border-t pt-4">
-                <Label htmlFor="church-profile-logo">Church logo</Label>
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-                  <Input
-                    id="church-profile-logo-file"
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => void onLogoFile(e)}
-                    disabled={!isOwner || savingProfile}
-                    className="text-sm file:mr-3 file:rounded-md file:border-0 file:bg-transparent file:text-sm file:font-medium"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={!isOwner || savingProfile}
-                    onClick={() => saveProfileMut.mutate()}
-                  >
-                    <Save /> {savingProfile ? "Saving…" : "Save profile"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={!isOwner || savingProfile || (!logoDraft.trim() && !logoStorageKey)}
-                    onClick={() => {
-                      setLogoDraft("");
-                      logoDraftRef.current = "";
-                      setLogoStorageKey(null);
-                      logoStorageKeyRef.current = null;
-                      saveProfileMut.mutate();
-                    }}
-                  >
-                    Remove logo
-                  </Button>
+              <section className="space-y-3 border-t pt-5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">Branding</p>
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                  <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl border bg-muted/40">
+                    {(logoDraft.trim() || settings?.logoUrl) ? (
+                      <img src={logoDraft.trim() || settings?.logoUrl || ""} alt="Church logo preview" className="h-full w-full object-contain p-2" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
+                    ) : (
+                      <Building2 className="h-7 w-7 text-muted-foreground" aria-hidden />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Label htmlFor="church-profile-logo-file">Upload a logo</Label>
+                    <Input
+                      id="church-profile-logo-file"
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => void onLogoFile(e)}
+                      disabled={!isOwner || savingProfile}
+                      className="text-sm file:mr-3 file:rounded-md file:border-0 file:bg-transparent file:text-sm file:font-medium"
+                    />
+                    <Input
+                      id="church-profile-logo" value={logoDraft} disabled={!isOwner} onChange={(e) => { setLogoDraft(e.target.value); setLogoStorageKey(null); }}
+                      placeholder="Or paste an image URL (https://…)" className="sm:max-w-md" maxLength={2048}
+                    />
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <Button size="sm" variant="outline" disabled={!isOwner || savingProfile} onClick={() => saveProfileMut.mutate()}>
+                        <Save /> {savingProfile ? "Saving…" : "Save profile"}
+                      </Button>
+                      <Button
+                        size="sm" variant="ghost"
+                        disabled={!isOwner || savingProfile || (!logoDraft.trim() && !logoStorageKey)}
+                        onClick={() => {
+                          setLogoDraft("");
+                          logoDraftRef.current = "";
+                          setLogoStorageKey(null);
+                          logoStorageKeyRef.current = null;
+                          saveProfileMut.mutate();
+                        }}
+                      >
+                        Remove logo
+                      </Button>
+                    </div>
+                    <p className="text-xs text-muted-foreground">PNG/JPG or URL. Used on login, public cards, tenant lookups and celebration cards.</p>
+                  </div>
                 </div>
-                <Input
-                  id="church-profile-logo" value={logoDraft} disabled={!isOwner} onChange={(e) => { setLogoDraft(e.target.value); setLogoStorageKey(null); }}
-                  placeholder="https://…/church-logo.png" className="sm:max-w-sm" maxLength={2048}
-                />
-                {logoDraft.trim() ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={logoDraft.trim()} alt="Church logo preview" className="h-16 w-16 rounded-lg border object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
-                ) : null}
-                <p className="text-xs text-muted-foreground">
-                  Upload an image from this device (PNG/JPG) or paste an image URL. Resolved for tenant-branded surfaces
-                  (subdomain login chip, tenant lookups). Leave blank for no logo.
-                </p>
-              </div>
+              </section>
             </CardContent>
           </Card>
 
