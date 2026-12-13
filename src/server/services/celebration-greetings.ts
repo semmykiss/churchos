@@ -691,9 +691,10 @@ export async function runCelebrationAutomationForOrg(orgId: string, opts: { forc
   const log = readLog(store);
   let sent = 0, skipped = 0;
   for (const p of people) {
-    const types: GreetingType[] = [];
-    if (p.birthdate && occursOn(p.birthdate, now, org.timezone || ORG_TZ)) types.push("birthday");
-    if (p.weddingAnniversary && occursOn(p.weddingAnniversary, now, org.timezone || ORG_TZ)) types.push("anniversary");
+    const bday = p.birthdate && occursOn(p.birthdate, now, org.timezone || ORG_TZ);
+    const ann = p.weddingAnniversary && occursOn(p.weddingAnniversary, now, org.timezone || ORG_TZ);
+    // Only generate one type per person per day — prioritize birthday if both fall on same day.
+    const types: GreetingType[] = bday && ann ? ["birthday"] : bday ? ["birthday"] : ann ? ["anniversary"] : [];
     for (const type of types) {
       const g = await buildGreeting(org, greeting, p, type, now);
       if (!g) continue;
