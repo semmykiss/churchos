@@ -11,7 +11,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  CalendarHeart, Check, Copy, Mail, MessageCircle,
+  CalendarHeart, Check, Copy, ImageDown, Mail, MessageCircle,
   Send, Settings2, Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -44,6 +44,8 @@ export interface CelebrationGreeting {
   whatsappText: string;
   emailSubject: string;
   shareUrl: string;
+  /** Designed 1080×1080 card (same image embedded in the email). */
+  cardUrl: string;
   emailSentAt: string | null;
   sharedAt: string | null;
 }
@@ -91,6 +93,44 @@ export function CelebrationGreetings({ user }: ModuleProps) {
     }
   };
 
+  /** Download the same designed card that is embedded in the celebrant's email. */
+  const downloadCard = async (g: CelebrationGreeting) => {
+    setBusy(`card-${g.key}`);
+    try {
+      const res = await fetch(g.cardUrl, { credentials: "include" });
+      if (!res.ok) throw new Error("Card unavailable");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${g.type}-${slug(g.name)}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Card downloaded — attach it when you post.");
+    } catch {
+      toast.error("Could not download the card image.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** One tap: copy the message, grab the card, open the group, record the share. */
+  const postToGroup = async (g: CelebrationGreeting) => {
+    await copyText(g.whatsappText, "Message");
+    void downloadCard(g);
+    if (settings?.groupLink) window.open(settings.groupLink, "_blank", "noopener,noreferrer");
+    else window.open(g.shareUrl, "_blank", "noopener,noreferrer");
+    try {
+      await api.post("/celebrations/greetings/mark-shared", { personId: g.personId, type: g.type });
+      refresh();
+      toast.success("Ready to paste in the church group — card downloaded.");
+    } catch {
+      /* non-critical bookkeeping */
+    }
+  };
+
   const sendEmail = async (g: CelebrationGreeting) => {
     setBusy(g.key);
     try {
@@ -105,17 +145,6 @@ export function CelebrationGreetings({ user }: ModuleProps) {
       toast.error(err instanceof Error ? err.message : "Could not send the email.");
     } finally {
       setBusy(null);
-    }
-  };
-
-  const markShared = async (g: CelebrationGreeting, thenOpenGroup: boolean) => {
-    if (thenOpenGroup && settings?.groupLink) window.open(settings.groupLink, "_blank", "noopener,noreferrer");
-    try {
-      await api.post("/celebrations/greetings/mark-shared", { personId: g.personId, type: g.type });
-      refresh();
-      toast.success("Marked as posted to the church group.");
-    } catch {
-      /* non-critical bookkeeping */
     }
   };
 
@@ -137,7 +166,7 @@ export function CelebrationGreetings({ user }: ModuleProps) {
               <p className="text-sm font-semibold">No celebrations today</p>
               <p className="text-xs text-muted-foreground">
                 Greetings appear here on the day, ready to email or post in the church group.
-                {settings?.autoEmail ? ` Automatic email sends at ${settings.sendTime}.` : ""}
+                {settings?.autoEmail ? ` Automatic email is delivered once daily (preferred ${settings.sendTime}).` : ""}
               </p>
             </div>
           </div>
@@ -168,7 +197,7 @@ export function CelebrationGreetings({ user }: ModuleProps) {
               </p>
               <p className="text-xs text-muted-foreground">
                 {settings?.autoEmail
-                  ? `Automatic email is on — sends at ${settings.sendTime}.`
+                  ? `Automatic email is on — delivered once daily (preferred ${settings.sendTime}).`
                   : "Automatic email is off. Send manually or enable it in settings."}
                 {settings && !settings.emailConfigured ? " Email (SMTP) isn’t configured yet." : ""}
               </p>
@@ -187,7 +216,13 @@ export function CelebrationGreetings({ user }: ModuleProps) {
             return (
               <li key={g.key} className="rounded-xl border bg-card/90 p-3 shadow-xs">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <img
+                      src={g.cardUrl}
+                      alt="Greeting card preview"
+                      className="h-16 w-16 shrink-0 rounded-lg border object-cover shadow-sm"
+                    />
+                    <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-sm font-semibold">{g.name}</span>
                       {g.coupleName ? <span className="text-sm text-muted-foreground">&amp; {g.coupleName}</span> : null}
@@ -219,6 +254,7 @@ export function CelebrationGreetings({ user }: ModuleProps) {
                       {!isBirthday && g.years != null ? ` · ${g.years} year${g.years === 1 ? "" : "s"}` : ""}
                       {g.campusName ? ` · ${g.campusName}` : ""}
                     </p>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1">
@@ -230,6 +266,15 @@ export function CelebrationGreetings({ user }: ModuleProps) {
                     >
                       <Copy className="h-4 w-4" /> Copy
                     </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void downloadCard(g)}
+                      disabled={busy === `card-${g.key}`}
+                      title="Download the designed card with your church logo"
+                    >
+                      <ImageDown className="h-4 w-4" /> Card
+                    </Button>
                     <Button variant="ghost" size="sm" onClick={() => openShare(g)} title="Open WhatsApp with the message ready">
                       <MessageCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> WhatsApp
                     </Button>
@@ -238,17 +283,16 @@ export function CelebrationGreetings({ user }: ModuleProps) {
                       size="sm"
                       onClick={() => void sendEmail(g)}
                       disabled={busy === g.key || !g.email || !settings?.emailConfigured}
-                      title={!g.email ? "No email address on file" : "Send the branded email"}
+                      title={!g.email ? "No email address on file" : "Send the designed email with card and logo"}
                     >
                       <Mail className="h-4 w-4" /> Email
                     </Button>
                     <Button
-                      variant="ghost"
                       size="sm"
-                      onClick={() => void markShared(g, true)}
-                      title={settings?.groupLink ? "Open the group and mark as posted" : "Mark as posted"}
+                      onClick={() => void postToGroup(g)}
+                      title="Copy message, download card, open the group and record the share"
                     >
-                      <Send className="h-4 w-4" /> Post
+                      <Send className="h-4 w-4" /> Post to group
                     </Button>
                   </div>
                 </div>
@@ -274,8 +318,9 @@ export function CelebrationGreetings({ user }: ModuleProps) {
         </ul>
 
         <p className="text-[11px] leading-relaxed text-muted-foreground">
-          WhatsApp has no group-posting API, so groups are one tap: copy the message, post the card, tap
-          <span className="mx-1 font-medium">Post</span>to record it. Email is fully automatic through your SMTP.
+          <span className="font-medium">Post to group</span> copies the message, downloads the designed card,
+          opens your church group and records the share — one tap. WhatsApp groups cannot be posted to by any
+          official API, so the final paste is yours. Emails are sent automatically through your church SMTP.
         </p>
       </CardContent>
 
@@ -333,7 +378,8 @@ function GreetingSettingsDialog({
         <DialogHeader>
           <DialogTitle>Celebration greeting settings</DialogTitle>
           <DialogDescription>
-            Messages are generated from your people records and sent from {user.orgName}.
+            Birthday and anniversary messages are generated from your people records, branded with your
+            church logo, and sent from {user.orgName}.
           </DialogDescription>
         </DialogHeader>
 
@@ -342,7 +388,7 @@ function GreetingSettingsDialog({
             <div>
               <Label htmlFor="autoEmail" className="text-sm font-medium">Send greetings automatically</Label>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Emails each celebrant on the day, at your chosen time.
+                Emails each celebrant automatically on their day with a designed card and your church logo.
                 {settings.emailConfigured ? "" : " Configure email (SMTP) under Integrations first."}
               </p>
             </div>
@@ -351,8 +397,9 @@ function GreetingSettingsDialog({
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label htmlFor="sendTime">Send time (24-hour)</Label>
+              <Label htmlFor="sendTime">Preferred send time (24-hour)</Label>
               <Input id="sendTime" type="time" value={sendTime} onChange={(e) => setSendTime(e.target.value)} />
+              <p className="text-[11px] text-muted-foreground">The daily scheduler delivers once per day; this is your reference time.</p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="groupLink">Church WhatsApp group link</Label>
@@ -362,7 +409,7 @@ function GreetingSettingsDialog({
                 onChange={(e) => setGroupLink(e.target.value)}
                 placeholder="https://chat.whatsapp.com/…"
               />
-              <p className="text-[11px] text-muted-foreground">Optional. Makes “Post” open the group in one tap.</p>
+              <p className="text-[11px] text-muted-foreground">Optional. Makes “Post to group” open your group in one tap.</p>
             </div>
           </div>
 
@@ -395,7 +442,8 @@ function GreetingSettingsDialog({
 
           <p className="rounded-lg bg-muted/60 p-2.5 text-[11px] leading-relaxed text-muted-foreground">
             Available tags: <span className="font-mono">{vars}</span>. Use *asterisks* for bold in WhatsApp.
-            Age, years, verse and signature are filled in automatically.
+            Age, years, verse and signature are filled in automatically. Your church logo is taken from
+            Integrations → Church Logo and appears on the card and at the top of every email.
           </p>
         </div>
 
@@ -408,4 +456,8 @@ function GreetingSettingsDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+function slug(name: string) {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "greeting";
 }

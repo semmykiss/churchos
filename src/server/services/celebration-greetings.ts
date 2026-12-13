@@ -8,21 +8,21 @@ import { deliverEmail, emailActive } from "@/server/services/integrations";
 import { resolveOrgLogoUrl, serveOrgLogo } from "@/server/services/documents";
 
 /**
- * Celebration greetings — auto-generated birthday & wedding-anniversary
- * messages with a branded card, delivered without any WhatsApp API:
+ * Celebration greetings — modern birthday & wedding-anniversary engine.
  *
- *  • EMAIL  — sent to the celebrant through the church's own SMTP settings,
- *             with the designed card embedded in the message. Can run
- *             automatically on the day (see runCelebrationsAutomation) or be
- *             triggered by an admin.
- *  • WHATSAPP GROUP — no Cloud API dependency. The admin gets a ready-to-send
- *             message plus a downloaded card and a one-tap share link, so the
- *             greeting can be posted in the church group from any phone.
+ *  • AUTO-GENERATE — the daily scheduler builds one greeting per celebrant per
+ *    day (birthday wins when both dates coincide; never both together).
+ *  • AUTO-EMAIL — the celebrant receives a designed HTML email through the
+ *    church's own SMTP, with the 1080×1080 branded card and church logo
+ *    embedded as inline CID images (no broken-image placeholders).
+ *  • WHATSAPP GROUP — no Cloud API (groups cannot be posted to by any official
+ *    API). The system auto-prepares the message + card; the admin posts with a
+ *    single tap that copies the text, downloads the card, opens the group and
+ *    records the share.
  *
- * Storage (no schema migration): greeting configuration and the sent log live
- * in `Organization.settings.celebrations`:
- *   { autoEmail, sendTime, groupLink, signature, birthdayTemplate,
- *     anniversaryTemplate, lastAutoRunDate, sentLog: { [key]: {...} } }
+ * Storage (no schema migration): `Organization.settings.celebrations` holds
+ * { autoEmail, sendTime, groupLink, signature, birthdayTemplate,
+ *   anniversaryTemplate, lastAutoRunDate, sentLog: { [key]: {...} } }.
  */
 
 const SETTINGS_KEY = "celebrations";
@@ -95,7 +95,8 @@ function readGreetingSettings(settings: OrgSettings): CelebrationGreetingSetting
   const c = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const str = (k: string, fallback = "") => (typeof c[k] === "string" ? (c[k] as string) : fallback);
   return {
-    autoEmail: c.autoEmail === true,
+    // Auto-email is on by default so greetings actually go out once SMTP is set.
+    autoEmail: c.autoEmail !== false,
     sendTime: /^\d{2}:\d{2}$/.test(str("sendTime")) ? str("sendTime") : "07:00",
     groupLink: str("groupLink"),
     signature: str("signature", DEFAULT_SIGNATURE),
@@ -438,34 +439,55 @@ export async function updateGreetingSettings(
 
 /* ─────────────────────────────── sending ─────────────────────────────── */
 
+/** Escape untrusted greeting text for safe HTML embedding. */
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** Turn the WhatsApp-style message into a designed HTML email body. */
 function whatsappToEmailHtml(text: string): string {
+  const inline = (s: string) =>
+    escapeHtml(s)
+      .replace(/\*([^*]+)\*/g, "<strong>$1</strong>")
+      .replace(/_([^_]+)_/g, "<em>$1</em>");
   return text
-    .replace(/[*_~]/g, "")
     .split(/\n{2,}/)
-    .map((para) => `<p style="margin:0 0 14px;line-height:1.65;color:#334155;font-size:15px;">${para.replace(/\n/g, "<br/>")}</p>`)
+    .map((para) => {
+      const lines = para.split("\n").map(inline).join("<br/>");
+      const isHeading = /^\s*[🎉💍🎂]/.test(para);
+      return isHeading
+        ? `<p style="margin:0 0 16px;line-height:1.5;color:#1e293b;font-size:21px;font-weight:700;">${lines}</p>`
+        : `<p style="margin:0 0 14px;line-height:1.7;color:#475569;font-size:15px;">${lines}</p>`;
+    })
     .join("");
 }
 
+/** Modern, responsive email shell with inline logo and greeting-card images. */
 function emailShell(opts: { orgName: string; subject: string; bodyHtml: string; logoCid: string | null; cardCid: string | null }): string {
   const { orgName, subject, bodyHtml, logoCid, cardCid } = opts;
+  const org = escapeHtml(orgName);
+  const title = escapeHtml(subject.replace(/[🎉💍🎂]/g, "").trim());
   return `<!DOCTYPE html>
-<html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${subject}</title></head>
-<body style="margin:0;padding:0;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:28px 12px;">
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="x-apple-disable-message-reformatting"/><title>${title}</title></head>
+<body style="margin:0;padding:0;background:#eef2f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${title} — a celebration from ${org}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f7;padding:32px 12px;">
     <tr><td align="center">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:20px;overflow:hidden;box-shadow:0 12px 32px rgba(15,23,42,.08);">
-        <tr><td style="background:linear-gradient(135deg,#1e1b4b 0%,#4338ca 55%,#b45309 100%);padding:28px 28px 24px;text-align:center;">
-          ${logoCid ? `<img src="cid:${logoCid}" alt="${orgName}" width="64" height="64" style="display:block;margin:0 auto 12px;border-radius:16px;background:#ffffff;padding:8px;object-fit:contain;"/>` : ""}
-          <div style="color:#fde68a;font-size:11px;letter-spacing:.24em;text-transform:uppercase;font-weight:700;">${orgName}</div>
-          <div style="color:#ffffff;font-size:22px;font-weight:700;margin-top:6px;">${subject.replace(/[<>&]/g, "")}</div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:24px;overflow:hidden;box-shadow:0 18px 44px rgba(15,23,42,.10);">
+        <tr><td style="background:linear-gradient(135deg,#171442 0%,#3b2f9e 52%,#0f766e 100%);padding:32px 28px 26px;text-align:center;">
+          ${logoCid ? `<img src="cid:${logoCid}" alt="${org}" width="72" height="72" style="display:block;margin:0 auto 14px;border-radius:18px;background:#ffffff;padding:8px;object-fit:contain;box-shadow:0 6px 18px rgba(0,0,0,.18);"/>` : ""}
+          <div style="color:#fcd34d;font-size:11px;letter-spacing:.28em;text-transform:uppercase;font-weight:700;">${org}</div>
+          <div style="color:#ffffff;font-size:24px;font-weight:700;margin-top:8px;line-height:1.3;">${title}</div>
+          <div style="width:48px;height:3px;border-radius:3px;background:linear-gradient(90deg,#fcd34d,#f472b6);margin:16px auto 0;"></div>
         </td></tr>
-        <tr><td style="padding:24px 28px 8px;">
-          ${cardCid ? `<img src="cid:${cardCid}" alt="Greeting card" width="504" style="display:block;width:100%;max-width:504px;height:auto;border-radius:16px;margin:0 auto 18px;"/>` : ""}
-          ${bodyHtml}
+        ${cardCid ? `<tr><td style="padding:26px 28px 4px;text-align:center;"><img src="cid:${cardCid}" alt="Celebration card" width="504" style="display:block;width:100%;max-width:504px;height:auto;border-radius:16px;margin:0 auto;box-shadow:0 10px 28px rgba(15,23,42,.14);"/></td></tr>` : ""}
+        <tr><td style="padding:${cardCid ? "18px" : "28px"} 32px 8px;">
+          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:16px;padding:20px 22px;">${bodyHtml}</div>
         </td></tr>
-        <tr><td style="padding:8px 28px 28px;">
-          <div style="border-top:1px solid #e2e8f0;padding-top:14px;color:#94a3b8;font-size:11px;text-align:center;line-height:1.6;">
-            Sent with love from ${orgName}.<br/>You are receiving this because you are part of our church family.
+        <tr><td style="padding:14px 28px 30px;">
+          <div style="border-top:1px solid #e2e8f0;padding-top:16px;color:#94a3b8;font-size:11px;text-align:center;line-height:1.7;">
+            Sent with love from <strong style="color:#64748b;">${org}</strong>.<br/>You are receiving this because you are part of our church family.
           </div>
         </td></tr>
       </table>
@@ -482,22 +504,30 @@ export async function sendGreetingEmail(
   meta: { ip?: string; userAgent?: string },
 ): Promise<{ ok: boolean; error?: string; sentAt?: string }> {
   if (!can(user, "celebrations.view")) throw forbidden("Requires celebrations.view.");
-  if (!can(user, "people.edit")) throw forbidden("Requires people.edit to send greetings.");
+  if (!can(user, "people.edit") && !can(user, "admin.manage")) {
+    throw forbidden("Requires people.edit or admin.manage to send greetings.");
+  }
   const greeting = await getGreeting(user, personId, type);
   if (!greeting.email) return { ok: false, error: "No email address on file for this person." };
   if (!(await emailActive(user.orgId))) return { ok: false, error: "Email (SMTP) is not configured for this church." };
 
-  const { org, settings } = await orgContext(user.orgId);
-  // Text-only email — no card/logo image attachments, so no CIDs in the HTML.
+  const { org, settings, greeting: cfg } = await orgContext(user.orgId);
+  // Design + render once: the same PNG is embedded in the email and downloadable for WhatsApp.
+  const card = await renderGreetingCard(org.id, greeting, cfg, org.name);
+  const logo = await loadLogoBuffer(org.id);
+  const attachments: { filename: string; content: Buffer; cid?: string }[] = [
+    { filename: "celebration-card.png", content: card, cid: "greeting-card" },
+  ];
+  if (logo) attachments.push({ filename: "church-logo.png", content: logo, cid: "church-logo" });
   const html = emailShell({
     orgName: org.name,
     subject: greeting.emailSubject,
     bodyHtml: whatsappToEmailHtml(greeting.whatsappText),
-    logoCid: null,
-    cardCid: null,
+    logoCid: logo ? "church-logo" : null,
+    cardCid: "greeting-card",
   });
 
-  const res = await deliverEmail(user.orgId, greeting.email, greeting.emailSubject, greeting.whatsappText, html, []);
+  const res = await deliverEmail(user.orgId, greeting.email, greeting.emailSubject, greeting.whatsappText, html, attachments);
   if (!res.ok) return { ok: false, error: res.error ?? "Could not send email." };
 
   const sentAt = new Date().toISOString();
@@ -560,15 +590,22 @@ function wrap(text: string, max: number, maxLines = 3): string[] {
 async function loadLogoBuffer(orgId: string): Promise<Buffer | null> {
   try {
     const res = await serveOrgLogo(orgId);
-    if (!res.ok) return null;
-    const ab = await res.arrayBuffer();
-    return Buffer.from(ab);
+    if (res.ok) return Buffer.from(await res.arrayBuffer());
+    // External logo URLs are returned as a 302 with an empty body — follow it.
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (location && /^https?:\/\//i.test(location)) {
+        const followed = await fetch(location, { signal: AbortSignal.timeout(8000) });
+        if (followed.ok) return Buffer.from(await followed.arrayBuffer());
+      }
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-/** Render the 1080×1080 branded greeting card as PNG. */
+/** Render the 1080×1080 branded greeting card as PNG (modern, high contrast). */
 export async function renderGreetingCard(
   orgId: string,
   greeting: CelebrationGreeting,
@@ -579,65 +616,92 @@ export async function renderGreetingCard(
   const logoData = logo ? `data:image/png;base64,${logo.toString("base64")}` : null;
   const isBirthday = greeting.type === "birthday";
   const headline = isBirthday ? "HAPPY BIRTHDAY" : "HAPPY ANNIVERSARY";
+  const eyebrow = isBirthday ? "BIRTHDAY CELEBRATION" : "ANNIVERSARY CELEBRATION";
   const accent = isBirthday ? "#f59e0b" : "#fb7185";
   const accentSoft = isBirthday ? "#fde68a" : "#fecdd3";
   const mainName = isBirthday ? greeting.name : (greeting.coupleName ? `${greeting.name} & ${greeting.coupleName}` : greeting.name);
-  const nameLines = wrap(mainName, 18, 3);
+  const nameLines = wrap(mainName, 17, 2);
   const sub = isBirthday
     ? (greeting.age != null ? `Celebrating ${greeting.age} wonderful years` : "A day of joy and thanksgiving")
     : (greeting.years != null ? `${greeting.years} years of love and covenant` : "A marriage worth celebrating");
   const signature = fillTemplate(cfg.signature || DEFAULT_SIGNATURE, { church: orgName });
 
-  // Enhanced font sizes for better visibility on dark background
-  const nameFont = nameLines.length > 1 ? 78 : 96;
-  const nameStart = 500 - (nameLines.length - 1) * (nameFont * 0.56);
+  // Deterministic scripture, split into text + reference for a designed layout.
+  const verseFull = pickVerse(greeting.key);
+  const splitAt = verseFull.indexOf(" — ");
+  const verseText = splitAt >= 0 ? verseFull.slice(0, splitAt).replace(/^“|”$/g, "") : verseFull;
+  const verseRef = splitAt >= 0 ? verseFull.slice(splitAt + 3) : "";
+  const verseLines = wrap(verseText, 46, 3);
+
+  // Name panel sits on a soft dark glass layer so text is always readable.
+  const nameFont = nameLines.length > 1 ? 74 : 92;
+  const panelY = 398;
+  const panelH = 116 + nameLines.length * 96;
+  const nameStart = panelY + 92;
+  const subY = panelY + panelH - 24;
+  // Text uses paint-order so the dark halo sits behind the glyph, never over it.
+  const textStyle = `paint-order="stroke fill" stroke="#0b1020" stroke-opacity="0.55" stroke-width="3" stroke-linejoin="round"`;
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#141033"/>
-      <stop offset="0.55" stop-color="#2b2170"/>
-      <stop offset="1" stop-color="#0b3b39"/>
+      <stop offset="0" stop-color="#120e30"/>
+      <stop offset="0.52" stop-color="#2a2173"/>
+      <stop offset="1" stop-color="#0c3a3a"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.15" cy="0.05" r="0.9">
-      <stop offset="0" stop-color="${accent}" stop-opacity="0.42"/>
+    <radialGradient id="glowA" cx="0.12" cy="0.04" r="0.95">
+      <stop offset="0" stop-color="${accent}" stop-opacity="0.45"/>
       <stop offset="1" stop-color="${accent}" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="glow2" cx="0.9" cy="1" r="0.8">
-      <stop offset="0" stop-color="#38bdf8" stop-opacity="0.22"/>
+    <radialGradient id="glowB" cx="0.92" cy="1" r="0.85">
+      <stop offset="0" stop-color="#38bdf8" stop-opacity="0.24"/>
       <stop offset="1" stop-color="#38bdf8" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
+    <linearGradient id="frame" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="${accentSoft}"/>
       <stop offset="0.5" stop-color="${accent}"/>
+      <stop offset="1" stop-color="#f8fafc"/>
+    </linearGradient>
+    <linearGradient id="pill" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="${accent}"/>
       <stop offset="1" stop-color="${accentSoft}"/>
     </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1020" stop-opacity="0.62"/>
+      <stop offset="1" stop-color="#0b1020" stop-opacity="0.28"/>
+    </linearGradient>
   </defs>
+
   <rect width="1080" height="1080" fill="url(#bg)"/>
-  <rect width="1080" height="1080" fill="url(#glow)"/>
-  <rect width="1080" height="1080" fill="url(#glow2)"/>
-  <circle cx="90" cy="980" r="210" fill="${accent}" opacity="0.07"/>
-  <circle cx="1010" cy="120" r="180" fill="#ffffff" opacity="0.05"/>
-  <circle cx="1000" cy="1000" r="120" fill="${accentSoft}" opacity="0.06"/>
-  <rect x="40" y="40" width="1000" height="1000" rx="44" fill="none" stroke="url(#gold)" stroke-opacity="0.55" stroke-width="2"/>
-  <rect x="58" y="58" width="964" height="964" rx="34" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+  <rect width="1080" height="1080" fill="url(#glowA)"/>
+  <rect width="1080" height="1080" fill="url(#glowB)"/>
+  <g fill="#ffffff" opacity="0.10">
+    <circle cx="118" cy="170" r="5"/><circle cx="958" cy="232" r="7"/><circle cx="884" cy="126" r="4"/>
+    <circle cx="204" cy="880" r="6"/><circle cx="960" cy="838" r="5"/><circle cx="132" cy="690" r="4"/>
+  </g>
+  <circle cx="70" cy="1010" r="220" fill="${accent}" opacity="0.07"/>
+  <circle cx="1020" cy="110" r="170" fill="#ffffff" opacity="0.05"/>
+  <rect x="36" y="36" width="1008" height="1008" rx="46" fill="none" stroke="url(#frame)" stroke-opacity="0.65" stroke-width="3"/>
+  <rect x="54" y="54" width="972" height="972" rx="34" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1"/>
 
-  ${logoData ? `<rect x="490" y="92" width="100" height="100" rx="24" fill="#ffffff" opacity="0.96"/><image href="${logoData}" x="502" y="104" width="76" height="76" preserveAspectRatio="xMidYMid meet"/>` : `<circle cx="540" cy="142" r="46" fill="#ffffff" opacity="0.12"/>`}
-  <text x="540" y="236" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="21" letter-spacing="9" fill="${accentSoft}" font-weight="700" stroke="#000" stroke-width="2">${escapeXml(orgName.toUpperCase())}</text>
+  ${logoData ? `<rect x="486" y="78" width="108" height="108" rx="28" fill="#ffffff" opacity="0.97"/><image href="${logoData}" x="498" y="90" width="84" height="84" preserveAspectRatio="xMidYMid meet"/>` : `<circle cx="540" cy="132" r="50" fill="#ffffff" opacity="0.10"/>`}
+  <text x="540" y="232" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="22" letter-spacing="9" fill="${accentSoft}" font-weight="700" ${textStyle}>${escapeXml(orgName.toUpperCase())}</text>
 
-  <text x="540" y="330" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="48" letter-spacing="6" fill="#ffffff" stroke="#000" stroke-width="2">${headline}</text>
-  <line x1="410" y1="360" x2="670" y2="360" stroke="url(#gold)" stroke-width="2"/>
-  <text x="540" y="398" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="19" letter-spacing="3" fill="#c7d2fe" opacity="0.9">${escapeXml(isBirthday ? displayDateToday(greeting) : displayDateToday(greeting))}</text>
+  <rect x="270" y="266" width="540" height="48" rx="24" fill="url(#pill)" opacity="0.95"/>
+  <text x="540" y="298" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="19" letter-spacing="2" fill="#1a1330" font-weight="700">${escapeXml(eyebrow)}</text>
 
-  ${nameLines.map((line, i) => `<text x="540" y="${nameStart + i * nameFont * 0.94}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="${nameFont}" font-weight="700" fill="#ffffff" stroke="#000" stroke-width="2">${escapeXml(line)}</text>`).join("")}
+  <text x="540" y="372" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="52" letter-spacing="4" fill="#ffffff" ${textStyle}>${headline}</text>
 
-  <text x="540" y="${nameStart + nameLines.length * nameFont * 0.94 + 26}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="28" fill="${accentSoft}" stroke="#000" stroke-width="1">${escapeXml(sub)}</text>
+  <rect x="92" y="${panelY}" width="896" height="${panelH}" rx="32" fill="url(#panel)" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1"/>
+  ${nameLines.map((line, i) => `<text x="540" y="${nameStart + i * 96}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="${nameFont}" font-weight="700" fill="#ffffff" ${textStyle}>${escapeXml(line)}</text>`).join("")}
+  <text x="540" y="${subY}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="27" fill="${accentSoft}" font-weight="600" ${textStyle}>${escapeXml(sub)}</text>
 
-  <text x="540" y="790" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="27" fill="#e2e8f0" stroke="#000" stroke-width="1">“${escapeXml(greeting.type === "birthday" ? "May this new year overflow with God's favour and joy." : "May your home be filled with peace, love and God's presence.")}”</text>
+  <text x="540" y="762" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="26" fill="#e8eefc" ${textStyle}>${verseLines.map((l) => escapeXml(l)).join(" ")}</text>
+  ${verseRef ? `<text x="540" y="798" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="18" letter-spacing="1" fill="${accentSoft}" ${textStyle}>${escapeXml(verseRef)}</text>` : ""}
 
-  <line x1="420" y1="846" x2="660" y2="846" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1"/>
-  <text x="540" y="892" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="22" fill="#cbd5e1" stroke="#000" stroke-width="1">${escapeXml(signature)}</text>
-  <text x="540" y="1000" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="18" letter-spacing="4" fill="#94a3b8" stroke="#000" stroke-width="1">CELEBRATING TOGETHER</text>
+  <line x1="410" y1="844" x2="670" y2="844" stroke="url(#frame)" stroke-width="2"/>
+  <text x="540" y="898" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="23" fill="#dbe4f5" ${textStyle}>${escapeXml(signature)}</text>
+  <text x="540" y="998" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17" letter-spacing="5" fill="#a9b8d6" ${textStyle}>CELEBRATING TOGETHER · ${escapeXml(displayDateToday(greeting))}</text>
 </svg>`;
 
   return sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
@@ -658,15 +722,16 @@ export async function greetingCardPng(user: SessionUser, personId: string, type:
 
 /**
  * Daily automatic email pass for one org (idempotent per celebration/day).
- * Called by the cron seam and opportunistically when admins open the module.
+ * `cron` bypasses only the preferred-time guard so the single daily scheduler
+ * always delivers; `force` additionally bypasses the enable/config guards.
  */
-export async function runCelebrationAutomationForOrg(orgId: string, opts: { force?: boolean } = {}) {
+export async function runCelebrationAutomationForOrg(orgId: string, opts: { force?: boolean; cron?: boolean } = {}) {
   const { org, settings, greeting } = await orgContext(orgId);
   if (!greeting.autoEmail && !opts.force) return { sent: 0, skipped: 0, reason: "auto_email_off" };
   if (!(await emailActive(orgId)) && !opts.force) return { sent: 0, skipped: 0, reason: "email_not_configured" };
 
   const now = orgNow(org.timezone || ORG_TZ);
-  if (!opts.force && now.timeKey < greeting.sendTime) return { sent: 0, skipped: 0, reason: "before_send_time" };
+  if (!opts.force && !opts.cron && now.timeKey < greeting.sendTime) return { sent: 0, skipped: 0, reason: "before_send_time" };
   if (!opts.force && greeting.lastAutoRunDate === now.dateKey) return { sent: 0, skipped: 0, reason: "already_ran" };
 
   const people = await db.person.findMany({
@@ -692,11 +757,17 @@ export async function runCelebrationAutomationForOrg(orgId: string, opts: { forc
       if (!g) continue;
       if (!g.email) { skipped++; continue; }
       if (log[g.key]?.emailAt) { skipped++; continue; }
+      const card = await renderGreetingCard(org.id, g, greeting, org.name);
+      const logo = await loadLogoBuffer(org.id);
+      const attachments: { filename: string; content: Buffer; cid?: string }[] = [
+        { filename: "celebration-card.png", content: card, cid: "greeting-card" },
+      ];
+      if (logo) attachments.push({ filename: "church-logo.png", content: logo, cid: "church-logo" });
       const html = emailShell({
         orgName: org.name, subject: g.emailSubject, bodyHtml: whatsappToEmailHtml(g.whatsappText),
-        logoCid: null, cardCid: null,
+        logoCid: logo ? "church-logo" : null, cardCid: "greeting-card",
       });
-      const res = await deliverEmail(orgId, g.email, g.emailSubject, g.whatsappText, html, []);
+      const res = await deliverEmail(orgId, g.email, g.emailSubject, g.whatsappText, html, attachments);
       if (res.ok) {
         log[g.key] = { ...(log[g.key] ?? {}), emailAt: new Date().toISOString() };
         sent++;
@@ -712,7 +783,7 @@ export async function runCelebrationAutomationForOrg(orgId: string, opts: { forc
 }
 
 /** Cron pass across every org that enabled automatic greetings. */
-export async function runCelebrationsAutomation(): Promise<{ orgs: number; sent: number; skipped: number }> {
+export async function runCelebrationsAutomation(opts: { cron?: boolean } = {}): Promise<{ orgs: number; sent: number; skipped: number }> {
   const orgs = await db.organization.findMany({
     where: { deletedAt: null, status: "active" },
     select: { id: true, settings: true },
@@ -722,7 +793,7 @@ export async function runCelebrationsAutomation(): Promise<{ orgs: number; sent:
     const cfg = readGreetingSettings(parseSettings(org.settings));
     if (!cfg.autoEmail) continue;
     try {
-      const r = await runCelebrationAutomationForOrg(org.id);
+      const r = await runCelebrationAutomationForOrg(org.id, { cron: opts.cron });
       if (r.sent > 0) touched++;
       sent += r.sent;
       skipped += r.skipped;

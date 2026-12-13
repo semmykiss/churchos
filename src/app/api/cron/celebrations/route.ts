@@ -16,6 +16,8 @@ export async function GET(req: Request) {
   if (!secret || !safeEqual(req.headers.get("authorization"), `Bearer ${secret}`)) {
     return new Response("Unauthorized", { status: 401 });
   }
-  const result = await runCelebrationsAutomation();
+  // The scheduler is the single daily trigger; bypass the preferred-time guard
+  // so emails go out even if an admin sets sendTime later than the cron hour.
+  const result = await runCelebrationsAutomation({ cron: true });
   return Response.json({ ok: true, ...result });
 }

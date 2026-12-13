@@ -262,7 +262,7 @@ export async function deliverEmail(
   subject: string,
   bodyText: string,
   bodyHtml?: string | null,
-  attachments?: { filename: string; content: Buffer }[],
+  attachments?: { filename: string; content: Buffer; cid?: string }[],
 ): Promise<{ ok: boolean; error?: string }> {
   const active = await emailTransport(orgId);
   if (!active) return { ok: false, error: "not_configured" };
@@ -271,7 +271,12 @@ export async function deliverEmail(
     await transport.sendMail({
       from: cfg.fromName ? `"${cfg.fromName}" <${cfg.fromEmail}>` : cfg.fromEmail,
       to, subject, text: bodyText, html: bodyHtml ?? undefined,
-      attachments: attachments?.length ? attachments : undefined,
+      // Inline CIDs let the HTML reference embedded images (logo, greeting card).
+      attachments: attachments?.length ? attachments.map((a) => ({
+        filename: a.filename,
+        content: a.content,
+        ...(a.cid ? { cid: a.cid, contentDisposition: "inline" as const } : {}),
+      })) : undefined,
     });
     return { ok: true };
   } catch (err: any) {
