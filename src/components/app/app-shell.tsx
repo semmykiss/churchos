@@ -65,17 +65,18 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
   // Restore module state from URL hash on mount so refresh stays on current page
   useEffect(() => {
     if (typeof window === "undefined") return;
+    
+    // Match the same patterns as app-root.tsx moduleForHashValue()
+    // Currently supports: #/people, #/people/:id, #/giving
     const hash = window.location.hash;
-    // Expect hash format: #/people/:id or #/events/:id etc.
-    // Extract the module key from the hash (everything before any / or #)
-    let restoredKey: string | undefined;
-    if (hash) {
-      const hashPath = hash.replace("#", "");
-      const firstPart = hashPath.split("/")[0].trim();
-      if (firstPart && mods.some((m) => m.key === firstPart)) {
-        restoredKey = firstPart;
-      }
+    let restoredKey: string | null = null;
+    
+    if (/^#\/people\b/.test(hash)) {
+      restoredKey = "people";
+    } else if (/^#\/giving\b/.test(hash)) {
+      restoredKey = "giving";
     }
+    
     // If we found a matching module key in the hash, navigate to it
     // but only if we're not already on that module (avoid infinite loop)
     if (restoredKey && active !== restoredKey) {
