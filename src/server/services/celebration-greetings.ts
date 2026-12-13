@@ -596,7 +596,8 @@ export async function renderGreetingCard(
     : (greeting.years != null ? `${greeting.years} years of love and covenant` : "A marriage worth celebrating");
   const signature = fillTemplate(cfg.signature || DEFAULT_SIGNATURE, { church: orgName });
 
-  const nameFont = nameLines.length > 1 ? 66 : 84;
+  // Enhanced font sizes for better visibility on dark background
+  const nameFont = nameLines.length > 1 ? 78 : 96;
   const nameStart = 500 - (nameLines.length - 1) * (nameFont * 0.56);
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080">
@@ -630,21 +631,21 @@ export async function renderGreetingCard(
   <rect x="58" y="58" width="964" height="964" rx="34" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
 
   ${logoData ? `<rect x="490" y="92" width="100" height="100" rx="24" fill="#ffffff" opacity="0.96"/><image href="${logoData}" x="502" y="104" width="76" height="76" preserveAspectRatio="xMidYMid meet"/>` : `<circle cx="540" cy="142" r="46" fill="#ffffff" opacity="0.12"/>`}
-  <text x="540" y="236" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="21" letter-spacing="9" fill="${accentSoft}" font-weight="700">${escapeXml(orgName.toUpperCase())}</text>
+  <text x="540" y="236" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="21" letter-spacing="9" fill="${accentSoft}" font-weight="700" stroke="#000" stroke-width="2">${escapeXml(orgName.toUpperCase())}</text>
 
-  <text x="540" y="330" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="44" letter-spacing="6" fill="#ffffff" opacity="0.82">${headline}</text>
+  <text x="540" y="330" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="48" letter-spacing="6" fill="#ffffff" stroke="#000" stroke-width="2">${headline}</text>
   <line x1="410" y1="360" x2="670" y2="360" stroke="url(#gold)" stroke-width="2"/>
   <text x="540" y="398" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="19" letter-spacing="3" fill="#c7d2fe" opacity="0.9">${escapeXml(isBirthday ? displayDateToday(greeting) : displayDateToday(greeting))}</text>
 
-  ${nameLines.map((line, i) => `<text x="540" y="${nameStart + i * nameFont * 0.94}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="${nameFont}" font-weight="700" fill="#ffffff">${escapeXml(line)}</text>`).join("")}
+  ${nameLines.map((line, i) => `<text x="540" y="${nameStart + i * nameFont * 0.94}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="${nameFont}" font-weight="700" fill="#ffffff" stroke="#000" stroke-width="2">${escapeXml(line)}</text>`).join("")}
 
-  <text x="540" y="${nameStart + nameLines.length * nameFont * 0.94 + 26}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="28" fill="${accentSoft}">${escapeXml(sub)}</text>
+  <text x="540" y="${nameStart + nameLines.length * nameFont * 0.94 + 26}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="28" fill="${accentSoft}" stroke="#000" stroke-width="1">${escapeXml(sub)}</text>
 
-  <text x="540" y="790" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="27" fill="#e2e8f0">“${escapeXml(greeting.type === "birthday" ? "May this new year overflow with God's favour and joy." : "May your home be filled with peace, love and God's presence.")}”</text>
+  <text x="540" y="790" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="27" fill="#e2e8f0" stroke="#000" stroke-width="1">“${escapeXml(greeting.type === "birthday" ? "May this new year overflow with God's favour and joy." : "May your home be filled with peace, love and God's presence.")}”</text>
 
   <line x1="420" y1="846" x2="660" y2="846" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1"/>
-  <text x="540" y="892" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="22" fill="#cbd5e1">${escapeXml(signature)}</text>
-  <text x="540" y="1000" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="16" letter-spacing="4" fill="#94a3b8" opacity="0.8">CELEBRATING TOGETHER</text>
+  <text x="540" y="892" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="22" fill="#cbd5e1" stroke="#000" stroke-width="1">${escapeXml(signature)}</text>
+  <text x="540" y="1000" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="18" letter-spacing="4" fill="#94a3b8" stroke="#000" stroke-width="1">CELEBRATING TOGETHER</text>
 </svg>`;
 
   return sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
