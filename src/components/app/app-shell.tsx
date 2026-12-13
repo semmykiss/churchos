@@ -154,7 +154,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
           if (!items.length) return null;
           return (
             <div key={g} className="flex flex-col gap-0.5">
-              <p className="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted/80">
+              <p className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted/80">
                 {GROUP_LABELS[g]}
               </p>
               {items.map((m) => {
@@ -184,12 +184,12 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
 
         {/* Ask Shepherd — additive AI-assistant entry (launcher decides visibility) */}
         {shepherdVisible ? (
-          <div className="mt-3 border-t border-border/60 pt-3">
+          <div className="mt-2 border-t border-border/60 pt-2">
             <button
               onClick={() => { window.dispatchEvent(new CustomEvent("chms:ai:open")); onPicked?.(); }}
-              className="flex h-10 w-full shrink-0 items-center gap-3 rounded-xl px-3 text-sm text-ink-secondary transition-colors hover:bg-surface-sunken hover:text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40"
+              className="flex h-10 w-full shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-sm text-ink-secondary transition-colors hover:bg-surface-sunken hover:text-ink outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40"
             >
-              <ShepherdMark className="h-4.5 w-4.5 shrink-0 text-primary" aria-hidden />
+              <ShepherdMark className="h-4 w-4 shrink-0 text-primary" aria-hidden />
               <span className="truncate">Ask Shepherd</span>
             </button>
           </div>
@@ -385,7 +385,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
                 >
                   <Search className="h-4 w-4 shrink-0" aria-hidden />
                   <span className="flex-1 text-left">Search here…</span>
-                  <kbd className="rounded-md bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-ink-muted shadow-sm">
+                  <kbd className="rounded-md bg-surface px-2 py-0.5 font-mono text-[11px] font-medium text-ink-muted shadow-sm">
                     ⌘K
                   </kbd>
                 </button>
@@ -415,7 +415,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
                       <PersonAvatar name={user.name} src={user.photoUrl ?? null} className="h-8 w-8 text-[11px]" />
                       <span className="hidden text-left leading-tight sm:block">
                         <span className="block max-w-36 truncate text-sm font-semibold text-ink">{user.name}</span>
-                        <span className="block max-w-40 truncate text-[10px] text-ink-muted">{user.email}</span>
+                        <span className="block max-w-40 truncate text-[11px] text-ink-muted">{user.email}</span>
                       </span>
                       <ChevronDown className="hidden h-3.5 w-3.5 text-ink-muted sm:block" aria-hidden />
                     </Button>
@@ -436,12 +436,12 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
                         <p className="truncate text-xs font-normal text-ink-muted">{user.email}</p>
                         <div className="mt-1.5 flex flex-wrap gap-1">
                           {user.roleNames.map((r) => (
-                            <span key={r} className="rounded-full bg-primary/8 px-2 py-0.5 text-[10px] font-semibold text-ink-secondary">
+                            <span key={r} className="rounded-full bg-primary/8 px-2 py-0.5 text-[11px] font-semibold text-ink-secondary">
                               {r}
                             </span>
                           ))}
                         </div>
-                        <p className="mt-1.5 text-[10px] font-medium text-primary">View & edit my profile →</p>
+                        <p className="mt-1.5 text-[11px] font-medium text-primary">View & edit my profile →</p>
                       </button>
                     </DropdownMenuLabel>
                     <DropdownMenuSeparator />
@@ -531,7 +531,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
                 aria-label={tab.label}
                 aria-current={(isHomeTab ? active === homeKey : active === tab.key) ? "page" : undefined}
                 onClick={() => (isHomeTab ? goHome() : available ? onNavigate(tab.key) : setNavOpen(true))}
-                className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition-colors ${(isHomeTab ? active === homeKey : active === tab.key) ? "text-primary" : "text-ink-muted"}`}
+                className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] font-medium transition-colors ${(isHomeTab ? active === homeKey : active === tab.key) ? "text-primary" : "text-ink-muted"}`}
               >
                 <Icon className="h-5 w-5" aria-hidden /> {tab.label}
               </button>
@@ -562,7 +562,7 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
                 aria-label={tab.label}
                 aria-current={active === tab.key ? "page" : undefined}
                 onClick={() => available ? onNavigate(tab.key) : setNavOpen(true)}
-                className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition-colors ${active === tab.key ? "text-primary" : "text-ink-muted"}`}
+                className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] font-medium transition-colors ${active === tab.key ? "text-primary" : "text-ink-muted"}`}
               >
                 <Icon className="h-5 w-5" aria-hidden /> {tab.label}
               </button>
