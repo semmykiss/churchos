@@ -1,11 +1,13 @@
 import { createHash } from "crypto";
-import sharp from "sharp";
+import { createElement as h, type CSSProperties } from "react";
+import { ImageResponse } from "next/og";
 import { db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { badRequest, forbidden, notFound } from "@/server/http";
 import { can, type SessionUser } from "@/server/permissions";
 import { deliverEmail, emailActive } from "@/server/services/integrations";
 import { resolveOrgLogoUrl, serveOrgLogo } from "@/server/services/documents";
+import { CELEBRATION_FONT_BASE64 } from "@/server/services/celebration-font";
 
 /**
  * Celebration greetings — modern birthday & wedding-anniversary engine.
@@ -564,10 +566,6 @@ export async function markGreetingShared(
 
 /* ───────────────────────────── card rendering ───────────────────────────── */
 
-function escapeXml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
-}
-
 /** Break a line into rows of at most `max` characters (word-aware). */
 function wrap(text: string, max: number, maxLines = 3): string[] {
   const words = text.split(/\s+/).filter(Boolean);
@@ -635,76 +633,58 @@ export async function renderGreetingCard(
 
   // Name panel sits on a soft dark glass layer so text is always readable.
   const nameFont = nameLines.length > 1 ? 74 : 92;
-  const panelY = 398;
-  const panelH = 116 + nameLines.length * 96;
-  const nameStart = panelY + 92;
-  const subY = panelY + panelH - 24;
-  // Text uses paint-order so the dark halo sits behind the glyph, never over it.
-  const textStyle = `paint-order="stroke fill" stroke="#0b1020" stroke-opacity="0.55" stroke-width="3" stroke-linejoin="round"`;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#120e30"/>
-      <stop offset="0.52" stop-color="#2a2173"/>
-      <stop offset="1" stop-color="#0c3a3a"/>
-    </linearGradient>
-    <radialGradient id="glowA" cx="0.12" cy="0.04" r="0.95">
-      <stop offset="0" stop-color="${accent}" stop-opacity="0.45"/>
-      <stop offset="1" stop-color="${accent}" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="glowB" cx="0.92" cy="1" r="0.85">
-      <stop offset="0" stop-color="#38bdf8" stop-opacity="0.24"/>
-      <stop offset="1" stop-color="#38bdf8" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="frame" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="${accentSoft}"/>
-      <stop offset="0.5" stop-color="${accent}"/>
-      <stop offset="1" stop-color="#f8fafc"/>
-    </linearGradient>
-    <linearGradient id="pill" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="${accent}"/>
-      <stop offset="1" stop-color="${accentSoft}"/>
-    </linearGradient>
-    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#0b1020" stop-opacity="0.62"/>
-      <stop offset="1" stop-color="#0b1020" stop-opacity="0.28"/>
-    </linearGradient>
-  </defs>
+  // satori/resvg (via next/og) uses the supplied font buffer directly, so text
+  // renders with real glyphs on minimal Linux hosts with no system fonts.
+  const font = Buffer.from(CELEBRATION_FONT_BASE64, "base64");
+  const center: CSSProperties = { display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" };
+  const root: CSSProperties = {
+    display: "flex", flexDirection: "column", alignItems: "center",
+    width: "100%", height: "100%", padding: "54px 56px",
+    background: "linear-gradient(135deg, #120e30 0%, #2a2173 52%, #0c3a3a 100%)",
+    color: "#ffffff", fontFamily: "Celebration", position: "relative", overflow: "hidden",
+  };
 
-  <rect width="1080" height="1080" fill="url(#bg)"/>
-  <rect width="1080" height="1080" fill="url(#glowA)"/>
-  <rect width="1080" height="1080" fill="url(#glowB)"/>
-  <g fill="#ffffff" opacity="0.10">
-    <circle cx="118" cy="170" r="5"/><circle cx="958" cy="232" r="7"/><circle cx="884" cy="126" r="4"/>
-    <circle cx="204" cy="880" r="6"/><circle cx="960" cy="838" r="5"/><circle cx="132" cy="690" r="4"/>
-  </g>
-  <circle cx="70" cy="1010" r="220" fill="${accent}" opacity="0.07"/>
-  <circle cx="1020" cy="110" r="170" fill="#ffffff" opacity="0.05"/>
-  <rect x="36" y="36" width="1008" height="1008" rx="46" fill="none" stroke="url(#frame)" stroke-opacity="0.65" stroke-width="3"/>
-  <rect x="54" y="54" width="972" height="972" rx="34" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1"/>
+  const card = h("div", { style: root },
+    // decorative frame + soft orbs
+    h("div", { style: { position: "absolute", top: 36, left: 36, right: 36, bottom: 36, border: "3px solid rgba(253,230,138,0.55)", borderRadius: 46 } }),
+    h("div", { style: { position: "absolute", top: 36, left: 36, right: 36, bottom: 36, border: "1px solid rgba(255,255,255,0.09)", borderRadius: 34, margin: 16 } }),
+    h("div", { style: { position: "absolute", width: 440, height: 440, borderRadius: 220, background: accent, opacity: 0.07, left: -140, top: 750 } }),
+    h("div", { style: { position: "absolute", width: 340, height: 340, borderRadius: 170, background: "#ffffff", opacity: 0.05, right: -120, top: -80 } }),
 
-  ${logoData ? `<rect x="486" y="78" width="108" height="108" rx="28" fill="#ffffff" opacity="0.97"/><image href="${logoData}" x="498" y="90" width="84" height="84" preserveAspectRatio="xMidYMid meet"/>` : `<circle cx="540" cy="132" r="50" fill="#ffffff" opacity="0.10"/>`}
-  <text x="540" y="232" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="22" letter-spacing="9" fill="${accentSoft}" font-weight="700" ${textStyle}>${escapeXml(orgName.toUpperCase())}</text>
+    // church logo badge (falls back to a simple monogram tile)
+    logoData
+      ? h("div", { style: { ...center, width: 104, height: 104, borderRadius: 26, background: "#ffffff", padding: 10, marginBottom: 22 } },
+          h("img", { src: logoData, width: "84", height: "84", style: { objectFit: "contain" } }))
+      : h("div", { style: { ...center, width: 104, height: 104, borderRadius: 52, background: "rgba(255,255,255,0.10)", marginBottom: 22 },
+          children: orgName.charAt(0) }),
 
-  <rect x="270" y="266" width="540" height="48" rx="24" fill="url(#pill)" opacity="0.95"/>
-  <text x="540" y="298" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="19" letter-spacing="2" fill="#1a1330" font-weight="700">${escapeXml(eyebrow)}</text>
+    h("div", { style: { fontSize: 22, letterSpacing: "9px", color: accentSoft, fontWeight: 700, textAlign: "center" }, children: orgName.toUpperCase() }),
 
-  <text x="540" y="372" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="52" letter-spacing="4" fill="#ffffff" ${textStyle}>${headline}</text>
+    h("div", { style: { ...center, marginTop: 26, padding: "12px 34px", borderRadius: 26, background: `linear-gradient(90deg, ${accent}, ${accentSoft})`, color: "#1a1330", fontSize: 19, letterSpacing: "2px", fontWeight: 700 }, children: eyebrow }),
 
-  <rect x="92" y="${panelY}" width="896" height="${panelH}" rx="32" fill="url(#panel)" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1"/>
-  ${nameLines.map((line, i) => `<text x="540" y="${nameStart + i * 96}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="${nameFont}" font-weight="700" fill="#ffffff" ${textStyle}>${escapeXml(line)}</text>`).join("")}
-  <text x="540" y="${subY}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="27" fill="${accentSoft}" font-weight="600" ${textStyle}>${escapeXml(sub)}</text>
+    h("div", { style: { fontSize: 52, letterSpacing: "4px", color: "#ffffff", textAlign: "center", marginTop: 18 }, children: headline }),
 
-  <text x="540" y="762" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="26" fill="#e8eefc" ${textStyle}>${verseLines.map((l) => escapeXml(l)).join(" ")}</text>
-  ${verseRef ? `<text x="540" y="798" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="18" letter-spacing="1" fill="${accentSoft}" ${textStyle}>${escapeXml(verseRef)}</text>` : ""}
+    // name panel
+    h("div", { style: { ...center, width: "100%", marginTop: 30, padding: "34px 40px", borderRadius: 32, background: "rgba(11,16,32,0.55)", border: "1px solid rgba(255,255,255,0.10)" } },
+      ...nameLines.map((line) => h("div", { style: { fontSize: nameFont, fontWeight: 700, color: "#ffffff", textAlign: "center", lineHeight: 1.12 }, children: line })),
+      h("div", { style: { fontSize: 27, color: accentSoft, fontWeight: 600, textAlign: "center", marginTop: 18 }, children: sub })),
 
-  <line x1="410" y1="844" x2="670" y2="844" stroke="url(#frame)" stroke-width="2"/>
-  <text x="540" y="898" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="23" fill="#dbe4f5" ${textStyle}>${escapeXml(signature)}</text>
-  <text x="540" y="998" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="17" letter-spacing="5" fill="#a9b8d6" ${textStyle}>CELEBRATING TOGETHER · ${escapeXml(displayDateToday(greeting))}</text>
-</svg>`;
+    h("div", { style: { fontSize: 26, fontStyle: "italic", color: "#e8eefc", textAlign: "center", lineHeight: 1.45, marginTop: 54 }, children: verseLines.join(" ") }),
+    verseRef ? h("div", { style: { fontSize: 18, color: accentSoft, textAlign: "center", marginTop: 12 }, children: verseRef }) : null,
 
-  return sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
+    h("div", { style: { display: "flex", flex: 1 } }),
+    h("div", { style: { width: 260, height: 3, borderRadius: 3, background: `linear-gradient(90deg, ${accentSoft}, ${accent})`, marginBottom: 26 } }),
+    h("div", { style: { fontSize: 23, color: "#dbe4f5", textAlign: "center" }, children: signature }),
+    h("div", { style: { fontSize: 17, letterSpacing: "5px", color: "#a9b8d6", textAlign: "center", marginTop: 26 }, children: `CELEBRATING TOGETHER · ${displayDateToday(greeting)}` }),
+  );
+
+  const response = new ImageResponse(card, {
+    width: 1080,
+    height: 1080,
+    fonts: [{ name: "Celebration", data: font, weight: 400, style: "normal" }],
+  });
+  return Buffer.from(await response.arrayBuffer());
 }
 
 function displayDateToday(g: CelebrationGreeting): string {
