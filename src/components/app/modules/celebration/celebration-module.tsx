@@ -33,6 +33,7 @@ import {
 import { EmptyState, ErrorBlock, LoadingBlock, PageHeader, PersonAvatar, useApiQuery, type ModuleProps } from "@/components/app/shared";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
+import { CelebrationGreetings } from "./celebration-greetings";
 
 // ── API shapes (mirror services/celebration.ts) ──────────────────────────────
 
@@ -215,6 +216,9 @@ export default function CelebrationModule({ user }: ModuleProps) {
           </>
         }
       />
+
+      {/* ── today's greetings (branded email + one-tap group post) ── */}
+      <CelebrationGreetings user={user} />
 
       {/* ── hero stats ── */}
       <div className="grid gap-3 sm:grid-cols-3">

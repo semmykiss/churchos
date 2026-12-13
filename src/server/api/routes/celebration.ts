@@ -2,6 +2,7 @@ import { route } from "@/server/api/router";
 import { badRequest } from "@/server/http";
 import { can } from "@/server/permissions";
 import * as celebration from "@/server/services/celebration";
+import * as greetings from "@/server/services/celebration-greetings";
 
 /**
  * Celebration routes (thin controllers — logic in the service).
@@ -72,6 +73,85 @@ export function registerCelebrationRoutes() {
         range,
         staffBypass(ctx.user!, ctx.query.get("includePrivate") === "true"),
       );
+    },
+  });
+
+  /* ── greetings: branded birthday/anniversary messages ─────────────────── */
+
+  const greetingType = (raw: string | undefined | null): greetings.GreetingType => {
+    if (raw === "birthday" || raw === "anniversary") return raw;
+    throw badRequest("Greeting type must be birthday or anniversary.");
+  };
+
+  route({
+    method: "GET",
+    pattern: "celebrations/greetings/today",
+    permission: "celebrations.view",
+    handler: async (ctx) => greetings.listTodayGreetings(ctx.user!),
+  });
+
+  route({
+    method: "GET",
+    pattern: "celebrations/greetings/settings",
+    permission: "celebrations.view",
+    handler: async (ctx) => greetings.getGreetingSettings(ctx.user!),
+  });
+
+  route({
+    method: "PUT",
+    pattern: "celebrations/greetings/settings",
+    permission: "celebrations.view",
+    handler: async (ctx) => {
+      if (!can(ctx.user!, "admin.manage")) throw badRequest("Requires admin.manage.");
+      return greetings.updateGreetingSettings(ctx.user!, ctx.body ?? {}, {
+        ip: ctx.ip ?? undefined,
+        userAgent: ctx.userAgent ?? undefined,
+      });
+    },
+  });
+
+  route({
+    method: "POST",
+    pattern: "celebrations/greetings/send-email",
+    permission: "celebrations.view",
+    handler: async (ctx) =>
+      greetings.sendGreetingEmail(
+        ctx.user!,
+        String(ctx.body?.personId ?? ""),
+        greetingType(ctx.body?.type as string | undefined),
+        { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined },
+      ),
+  });
+
+  route({
+    method: "POST",
+    pattern: "celebrations/greetings/mark-shared",
+    permission: "celebrations.view",
+    handler: async (ctx) =>
+      greetings.markGreetingShared(
+        ctx.user!,
+        String(ctx.body?.personId ?? ""),
+        greetingType(ctx.body?.type as string | undefined),
+      ),
+  });
+
+  // Branded 1080×1080 card (PNG) — used for preview and the downloadable image
+  // that admins attach when posting in the church WhatsApp group.
+  route({
+    method: "GET",
+    pattern: "celebrations/card/:personId",
+    permission: "celebrations.view",
+    handler: async (ctx) => {
+      const type = greetingType(ctx.query.get("type"));
+      const png = await greetings.greetingCardPng(ctx.user!, ctx.params.personId, type);
+      return new Response(new Uint8Array(png), {
+        status: 200,
+        headers: {
+          "content-type": "image/png",
+          "content-disposition": `inline; filename="celebration-${ctx.params.personId}-${type}.png"`,
+          "cache-control": "private, max-age=60",
+        },
+      });
     },
   });
 }
