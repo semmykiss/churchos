@@ -490,22 +490,17 @@ export async function sendGreetingEmail(
   if (!(await emailActive(user.orgId))) return { ok: false, error: "Email (SMTP) is not configured for this church." };
 
   const { org, settings, greeting: cfg } = await orgContext(user.orgId);
-  const card = await renderGreetingCard(user.orgId, greeting, cfg, org.name);
-  const logo = await loadLogoBuffer(user.orgId);
-  const attachments: { filename: string; content: Buffer; cid?: string }[] = [
-    { filename: "celebration-card.png", content: card, cid: "greeting-card" },
-  ];
-  if (logo) attachments.push({ filename: "church-logo.png", content: logo, cid: "church-logo" });
-  const logoCid = logo ? "church-logo" : null;
+  const cardCid = "greeting-card";
+  const logoCid = null;
   const html = emailShell({
     orgName: org.name,
     subject: greeting.emailSubject,
     bodyHtml: whatsappToEmailHtml(greeting.whatsappText),
     logoCid,
-    cardCid: "greeting-card",
+    cardCid,
   });
 
-  const res = await deliverEmail(user.orgId, greeting.email, greeting.emailSubject, greeting.whatsappText, html, attachments);
+  const res = await deliverEmail(user.orgId, greeting.email, greeting.emailSubject, greeting.whatsappText, html, []);
   if (!res.ok) return { ok: false, error: res.error ?? "Could not send email." };
 
   const sentAt = new Date().toISOString();
@@ -700,17 +695,11 @@ export async function runCelebrationAutomationForOrg(orgId: string, opts: { forc
       if (!g) continue;
       if (!g.email) { skipped++; continue; }
       if (log[g.key]?.emailAt) { skipped++; continue; }
-      const card = await renderGreetingCard(org.id, g, greeting, org.name);
-      const logo = await loadLogoBuffer(org.id);
-      const attachments: { filename: string; content: Buffer; cid?: string }[] = [
-        { filename: "celebration-card.png", content: card, cid: "greeting-card" },
-      ];
-      if (logo) attachments.push({ filename: "church-logo.png", content: logo, cid: "church-logo" });
       const html = emailShell({
         orgName: org.name, subject: g.emailSubject, bodyHtml: whatsappToEmailHtml(g.whatsappText),
-        logoCid: logo ? "church-logo" : null, cardCid: "greeting-card",
+        logoCid: null, cardCid: "greeting-card",
       });
-      const res = await deliverEmail(orgId, g.email, g.emailSubject, g.whatsappText, html, attachments);
+      const res = await deliverEmail(orgId, g.email, g.emailSubject, g.whatsappText, html, []);
       if (res.ok) {
         log[g.key] = { ...(log[g.key] ?? {}), emailAt: new Date().toISOString() };
         sent++;
