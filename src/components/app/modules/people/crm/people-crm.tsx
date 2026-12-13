@@ -16,8 +16,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import {
-  ArrowUpDown, BookmarkPlus, CalendarClock, ClipboardList, Columns3, Download, History, Home, Import,
-  KanbanSquare, LayoutGrid, ListFilter, MoreHorizontal, Plus, Search, ShieldCheck, Table2,
+  ArrowUpDown, BookmarkPlus, CalendarClock, ClipboardList, Columns3, Copy, Download, History, Home, Import,
+  KanbanSquare, LayoutGrid, Link2, ListFilter, MoreHorizontal, Plus, Search, ShieldCheck, Table2,
   TableProperties, UserPlus, Users, type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -27,6 +27,9 @@ import {
   DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -70,8 +73,85 @@ function useDebounced<T>(value: T, ms = 250): T {
   return v;
 }
 
-export interface PeopleCrmProps extends ModuleProps {
-  canCreate: boolean;
+/**
+ * "Join link" — one shareable public URL (WhatsApp group, bulletin, flyer)
+ * that lets anyone add themselves to the directory as a guest. No account or
+ * password is created; the church follows up from People.
+ */
+function JoinLinkDialog({ onClose }: { onClose: () => void }) {
+  const [label, setLabel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [link, setLink] = useState<string | null>(null);
+
+  async function generate() {
+    setBusy(true);
+    try {
+      const r = await api.post<{ link: string }>("/admin/members/directory-invites", {
+        label: label.trim() || undefined,
+      });
+      setLink(r.link);
+      toast.success("Join link ready — copy and share it.");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not create the join link.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Share a join link</DialogTitle>
+          <DialogDescription>
+            Post this link in a WhatsApp group, bulletin, or flyer. People add their own details
+            (name, phone, birthday, anniversary, address, parish) straight into People — no portal
+            account is created.
+          </DialogDescription>
+        </DialogHeader>
+        {link ? (
+          <div className="space-y-3">
+            <code className="block break-all rounded-lg border border-border bg-surface-sunken p-3 text-xs text-ink">{link}</code>
+            <p className="text-xs text-ink-muted">Anyone with the link can submit. Generate a new one if it spreads too far.</p>
+            <Button
+              variant="outline"
+              onClick={() => { void navigator.clipboard.writeText(link); toast.success("Join link copied."); }}
+            >
+              <Copy className="h-4 w-4" aria-hidden /> Copy join link
+            </Button>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <label htmlFor="people-join-label" className="text-sm font-medium text-ink">
+              Label <span className="text-ink-muted">(optional — for your reference)</span>
+            </label>
+            <Input
+              id="people-join-label"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder="e.g. WhatsApp group — December"
+              maxLength={80}
+            />
+          </div>
+        )}
+        <DialogFooter>
+          {link ? (
+            <Button onClick={onClose}>Done</Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={onClose}>Cancel</Button>
+              <Button disabled={busy} onClick={() => void generate()}>
+                <Link2 className="h-4 w-4" aria-hidden /> {busy ? "Creating…" : "Generate link"}
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export interface PeopleCrmProps extends ModuleProps {  canCreate: boolean;
   /** Phase 3 capability flags — UI hiding only; the server decides for real. */
   canBulk: boolean;
   canViewsManage: boolean;
@@ -109,6 +189,7 @@ export function PeopleCrm({
   canManageCustomFields, canImport, canExport, canFormsManage, onClassic, openMergeWith,
 }: PeopleCrmProps) {
   const qc = useQueryClient();
+  const canShareJoinLink = (user.permissions ?? []).includes("admin.manage");
   const prefs: PeopleCrmPrefs = useMemo(() => {
     try {
       const raw = JSON.parse(user.preferences ?? "{}") as { peopleCrm?: PeopleCrmPrefs };
@@ -134,6 +215,7 @@ export function PeopleCrm({
   const [addOpen, setAddOpen] = useState(false);
   const [formMode, setFormMode] = useState<"add" | "visitor">("add");
   const [importOpen, setImportOpen] = useState(false); // Phase 7
+  const [joinOpen, setJoinOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false); // Phase 7
   const [messageIds, setMessageIds] = useState<string[] | null>(null); // bulk bar "Message"
   const [editSheetId, setEditSheetId] = useState<string | null>(null);
@@ -534,6 +616,11 @@ export function PeopleCrm({
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2">
+                {canShareJoinLink ? (
+                  <Button type="button" variant="outline" size="sm" className="h-10 gap-2" onClick={() => setJoinOpen(true)} aria-label="Create a shareable join link">
+                    <Link2 className="h-4 w-4" aria-hidden /> Join link
+                  </Button>
+                ) : null}
                 {canImport ? (
                   <Button type="button" variant="outline" size="sm" className="h-10 gap-2" onClick={() => setImportOpen(true)} aria-label="Import people from a spreadsheet">
                     <Import className="h-4 w-4" aria-hidden /> Import
@@ -1041,6 +1128,7 @@ export function PeopleCrm({
 
       {/* Phase 7 — import wizard + scoped export dialog */}
       <ImportWizard open={importOpen} onClose={() => setImportOpen(false)} />
+      {joinOpen ? <JoinLinkDialog onClose={() => setJoinOpen(false)} /> : null}
 
       {/* Bulk bar "Message" — consent-checked composer over the explicit selection */}
       {messageIds?.length ? (
