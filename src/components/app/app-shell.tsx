@@ -61,6 +61,28 @@ export default function AppShell({ user, active, onNavigate, onLogout, children 
   // MODULES order puts it first). One click from anywhere in the app.
   const homeKey = mods[0]?.key;
   const isHome = !!current && !!homeKey && current.key === homeKey;
+
+  // Restore module state from URL hash on mount so refresh stays on current page
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const hash = window.location.hash;
+    // Expect hash format: #/people/:id or #/events/:id etc.
+    // Extract the module key from the hash (everything before any / or #)
+    let restoredKey: string | undefined;
+    if (hash) {
+      const hashPath = hash.replace("#", "");
+      const firstPart = hashPath.split("/")[0].trim();
+      if (firstPart && mods.some((m) => m.key === firstPart)) {
+        restoredKey = firstPart;
+      }
+    }
+    // If we found a matching module key in the hash, navigate to it
+    // but only if we're not already on that module (avoid infinite loop)
+    if (restoredKey && active !== restoredKey) {
+      onNavigate(restoredKey);
+    }
+  }, [active, onNavigate, mods]);
+
   const goHome = () => {
     // Home is a true reset: drop any in-module deep-link hash (#/people/:id)
     // so re-entering a module starts at its root, not the old record.
