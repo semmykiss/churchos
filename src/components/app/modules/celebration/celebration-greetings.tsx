@@ -3,15 +3,15 @@
 /**
  * Celebration greetings panel.
  *
- * Auto-generated, branded birthday & wedding-anniversary messages. No WhatsApp
+ * Auto-generated birthday & wedding-anniversary messages. No WhatsApp
  * API is involved: email goes out through the church's own SMTP settings
- * (automatically on the day, or on demand), and group delivery is one-tap —
- * the admin gets the ready-to-post message and a designed 1080×1080 card.
+ * (automatically on the day, or on demand) as a text-only designed message,
+ * and group delivery is one-tap — the admin copies the ready-to-post message.
  */
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  CalendarHeart, Check, Copy, Download, ImageDown, Mail, MessageCircle,
+  CalendarHeart, Check, Copy, Mail, MessageCircle,
   Send, Settings2, Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -44,7 +44,6 @@ export interface CelebrationGreeting {
   whatsappText: string;
   emailSubject: string;
   shareUrl: string;
-  cardUrl: string;
   emailSentAt: string | null;
   sharedAt: string | null;
 }
@@ -117,27 +116,6 @@ export function CelebrationGreetings({ user }: ModuleProps) {
       toast.success("Marked as posted to the church group.");
     } catch {
       /* non-critical bookkeeping */
-    }
-  };
-
-  const downloadCard = async (g: CelebrationGreeting) => {
-    setBusy(`card-${g.key}`);
-    try {
-      const res = await fetch(g.cardUrl, { credentials: "include" });
-      if (!res.ok) throw new Error();
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${g.type}-${slug(g.name)}.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      toast.error("Could not generate the card image.");
-    } finally {
-      setBusy(null);
     }
   };
 
@@ -252,15 +230,6 @@ export function CelebrationGreetings({ user }: ModuleProps) {
                     >
                       <Copy className="h-4 w-4" /> Copy
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void downloadCard(g)}
-                      disabled={busy === `card-${g.key}`}
-                      title="Download the branded card"
-                    >
-                      <ImageDown className="h-4 w-4" /> Card
-                    </Button>
                     <Button variant="ghost" size="sm" onClick={() => openShare(g)} title="Open WhatsApp with the message ready">
                       <MessageCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> WhatsApp
                     </Button>
@@ -292,9 +261,6 @@ export function CelebrationGreetings({ user }: ModuleProps) {
                     {g.whatsappText}
                   </pre>
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                    <a href={g.cardUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline">
-                      <Download className="h-3 w-3" /> Open card in a new tab
-                    </a>
                     {settings?.groupLink ? (
                       <a href={settings.groupLink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline">
                         <MessageCircle className="h-3 w-3" /> Open church group
@@ -442,8 +408,4 @@ function GreetingSettingsDialog({
       </DialogContent>
     </Dialog>
   );
-}
-
-function slug(name: string) {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "greeting";
 }

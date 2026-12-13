@@ -359,15 +359,13 @@ export async function listTodayGreetings(user: SessionUser): Promise<Celebration
 
   const out: CelebrationGreeting[] = [];
   for (const p of people) {
-    if (p.birthdate && occursOn(p.birthdate, now, org.timezone || ORG_TZ)) {
-      const g = await buildGreeting(org, greeting, p, "birthday", now);
-      if (g) {
-        const entry = log[g.key];
-        out.push({ ...g, emailSentAt: entry?.emailAt ?? null, sharedAt: entry?.sharedAt ?? null });
-      }
-    }
-    if (p.weddingAnniversary && occursOn(p.weddingAnniversary, now, org.timezone || ORG_TZ)) {
-      const g = await buildGreeting(org, greeting, p, "anniversary", now);
+    // One celebration type per person per day — never both at once.
+    // If birthday and anniversary fall on the same day, birthday wins.
+    const bday = p.birthdate && occursOn(p.birthdate, now, org.timezone || ORG_TZ);
+    const ann = p.weddingAnniversary && occursOn(p.weddingAnniversary, now, org.timezone || ORG_TZ);
+    const types: GreetingType[] = bday && ann ? ["birthday"] : bday ? ["birthday"] : ann ? ["anniversary"] : [];
+    for (const type of types) {
+      const g = await buildGreeting(org, greeting, p, type, now);
       if (g) {
         const entry = log[g.key];
         out.push({ ...g, emailSentAt: entry?.emailAt ?? null, sharedAt: entry?.sharedAt ?? null });
@@ -489,15 +487,14 @@ export async function sendGreetingEmail(
   if (!greeting.email) return { ok: false, error: "No email address on file for this person." };
   if (!(await emailActive(user.orgId))) return { ok: false, error: "Email (SMTP) is not configured for this church." };
 
-  const { org, settings, greeting: cfg } = await orgContext(user.orgId);
-  const cardCid = "greeting-card";
-  const logoCid = null;
+  const { org, settings } = await orgContext(user.orgId);
+  // Text-only email — no card/logo image attachments, so no CIDs in the HTML.
   const html = emailShell({
     orgName: org.name,
     subject: greeting.emailSubject,
     bodyHtml: whatsappToEmailHtml(greeting.whatsappText),
-    logoCid,
-    cardCid,
+    logoCid: null,
+    cardCid: null,
   });
 
   const res = await deliverEmail(user.orgId, greeting.email, greeting.emailSubject, greeting.whatsappText, html, []);
@@ -697,7 +694,7 @@ export async function runCelebrationAutomationForOrg(orgId: string, opts: { forc
       if (log[g.key]?.emailAt) { skipped++; continue; }
       const html = emailShell({
         orgName: org.name, subject: g.emailSubject, bodyHtml: whatsappToEmailHtml(g.whatsappText),
-        logoCid: null, cardCid: "greeting-card",
+        logoCid: null, cardCid: null,
       });
       const res = await deliverEmail(orgId, g.email, g.emailSubject, g.whatsappText, html, []);
       if (res.ok) {

@@ -50,9 +50,9 @@ function Inner() {
   const [booting, setBooting] = useState(true);
   // Restore/persist each user's last-viewed records for offline reads.
   useOfflineCache(queryClient, user?.userId);
-  // Hash deep-links (Phase 4): #/people/:id opens straight into the People CRM
-  // profile — the module itself reads the id from the hash on mount.
-  // Phase 5: #/giving lets the profile's Giving tab deep-link to the module.
+  // Hash deep-links: #/people/:id opens straight into the People CRM profile —
+  // the module itself reads the id from the hash on mount. The FIRST path
+  // segment is the module key, so #/people/123 restores "people" on refresh.
   const [active, setActive] = useState(() =>
     typeof window !== "undefined" && moduleForHashValue() ? (moduleForHashValue() as string) : "dashboard"
   );
@@ -60,12 +60,24 @@ function Inner() {
 
   function moduleForHashValue(): string | null {
     if (typeof window === "undefined") return null;
-    if (/^#\/people\b/.test(window.location.hash)) return "people";
-    if (/^#\/giving\b/.test(window.location.hash)) return "giving";
-    return null;
+    // Parse the first segment of any #/module/... hash (e.g. #/people/123 → people).
+    const m = /^#\/([A-Za-z0-9_-]+)/.exec(window.location.hash);
+    return m ? m[1] : null;
   }
 
   const moduleForHash = () => moduleForHashValue();
+
+  // Navigate to a module AND persist the key in the URL hash so a browser
+  // refresh restores the same module instead of resetting to Home.
+  function navigate(key: string) {
+    setActive(key);
+    if (typeof window !== "undefined") {
+      const target = `#/${key}`;
+      if (window.location.hash !== target) {
+        window.history.pushState(null, "", window.location.pathname + window.location.search + target);
+      }
+    }
+  }
 
   // Deep-link auth states (single-use tokens from email-style links)
   const [resetToken, setResetToken] = useState<string | null>(null);
@@ -89,7 +101,9 @@ function Inner() {
   }, []);
 
   function afterLogin(u: SessionUser) {
-    setActive(moduleForHash() ?? modulesFor(u)[0]?.key ?? "portal");
+    const mods = modulesFor(u);
+    const h = moduleForHash();
+    setActive(h && mods.some((m) => m.key === h) ? h : mods[0]?.key ?? "portal");
     setUser(u);
     theme.attachUser(parseUserTheme(u.preferences));
   }
@@ -133,8 +147,9 @@ function Inner() {
       .then((res) => {
         setUser(res.user);
         if (res.user) {
-          const first = modulesFor(res.user)[0];
-          setActive(moduleForHash() ?? first?.key ?? "portal");
+          const mods = modulesFor(res.user);
+          const h = moduleForHash();
+          setActive(h && mods.some((m) => m.key === h) ? h : mods[0]?.key ?? "portal");
           theme.attachUser(parseUserTheme(res.user.preferences));
           // PWA: register the service worker once a session exists (push + install)
           void ensureServiceWorker();
@@ -157,16 +172,21 @@ function Inner() {
     return () => window.removeEventListener("chms:session-refresh", refresh);
   }, []);
 
-  // Phase 5: hash-driven module navigation (e.g. the profile's Giving tab
-  // links to #/giving). Only hashes that map to a module navigate — People's
-  // internal #/people/:id deep links keep working untouched.
+  // Hash-driven module navigation (e.g. the profile's Giving tab links to
+  // #/giving). The first hash segment is the module key; People's internal
+  // #/people/:id deep links keep working untouched.
   useEffect(() => {
-    const onHash = () => {
+    const onNav = () => {
       const m = moduleForHashValue();
       if (m) setActive(m);
     };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    window.addEventListener("hashchange", onNav);
+    // pushState navigation also needs popstate so back/forward restores the module.
+    window.addEventListener("popstate", onNav);
+    return () => {
+      window.removeEventListener("hashchange", onNav);
+      window.removeEventListener("popstate", onNav);
+    };
   }, []);
 
   async function logout() {
@@ -261,7 +281,7 @@ function Inner() {
 
   return (
     <>
-      <AppShell user={user} active={active} onNavigate={setActive} onLogout={logout}>
+      <AppShell user={user} active={active} onNavigate={navigate} onLogout={logout}>
         <Current key={active} user={user} />
       </AppShell>
       <AiLauncherButton user={user} module={active} />
