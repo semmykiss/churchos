@@ -2,6 +2,11 @@ import { route } from "@/server/api/router";
 import { optStr } from "@/server/api/body";
 import * as access from "@/server/services/access";
 import { createMemberInvite, resendMemberInvite } from "@/server/services/member-invites";
+import {
+  createDirectoryInvite,
+  listDirectoryInvites,
+  revokeDirectoryInvite,
+} from "@/server/services/directory-invites";
 import { appOrigin } from "@/server/api/routes/auth";
 
 /**
@@ -64,7 +69,17 @@ export function registerAccessRoutes() {
     handler: async (ctx) =>
       createMemberInvite(
         ctx.user!,
-        { email: optStr(ctx.body?.email), roleIds: ctx.body?.roleIds },
+        {
+          email: optStr(ctx.body?.email),
+          roleIds: ctx.body?.roleIds,
+          prefill: {
+            birthdate: optStr(ctx.body?.birthdate),
+            weddingAnniversary: optStr(ctx.body?.weddingAnniversary),
+            phone: optStr(ctx.body?.phone),
+            address: optStr(ctx.body?.address),
+            parish: optStr(ctx.body?.parish),
+          },
+        },
         meta(ctx),
         appOrigin(ctx.req),
       ),
@@ -72,6 +87,30 @@ export function registerAccessRoutes() {
   route({
     method: "POST", pattern: "admin/members/:membershipId/resend-invite", permission: "admin.manage",
     handler: async (ctx) => resendMemberInvite(ctx.user!, ctx.params.membershipId, meta(ctx), appOrigin(ctx.req)),
+  });
+
+  // Public "directory join" links — one shareable URL (WhatsApp, bulletin,
+  // flyer) that adds people to the directory as guests. No portal account.
+  route({
+    method: "POST", pattern: "admin/members/directory-invites", permission: "admin.manage",
+    handler: async (ctx) =>
+      createDirectoryInvite(
+        ctx.user!,
+        {
+          label: optStr(ctx.body?.label) ?? undefined,
+          ttlDays: Number(ctx.body?.ttlDays) || undefined,
+        },
+        meta(ctx),
+        appOrigin(ctx.req),
+      ),
+  });
+  route({
+    method: "GET", pattern: "admin/members/directory-invites", permission: "admin.manage",
+    handler: async (ctx) => listDirectoryInvites(ctx.user!),
+  });
+  route({
+    method: "DELETE", pattern: "admin/members/directory-invites/:id", permission: "admin.manage",
+    handler: async (ctx) => revokeDirectoryInvite(ctx.user!, ctx.params.id, meta(ctx)),
   });
   route({
     method: "PATCH", pattern: "admin/members/:membershipId/status", permission: "admin.manage",

@@ -188,6 +188,11 @@ function HistoryTab() {
               <p className="text-sm font-semibold tabular-nums">{fmtMoney(d.amountCents)}</p>
               <StatusBadge status={d.status} />
             </div>
+            <div className="shrink-0 ml-3">
+              <p className="text-[10px] text-muted-foreground font-medium">
+                {d.isAnonymous ? "Anonymous" : d.person?.name ?? d.householdName ?? "No donor on file"}
+              </p>
+            </div>
           </li>
         ))}
       </ul>

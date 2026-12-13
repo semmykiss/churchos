@@ -405,6 +405,27 @@ export function parseBirthdateInput(v: unknown): Date | null {
   return parseDateInput(v, "Birthdate");
 }
 
+/**
+ * Best-effort match of a free-text "parish / branch" entry to one of the
+ * org's campuses (case-insensitive, either direction of substring). Returns
+ * undefined when nothing plausible matches — callers then keep the text in
+ * Person.custom instead.
+ */
+export async function resolveCampusIdByName(orgId: string, value: string): Promise<string | undefined> {
+  const q = value.trim().toLowerCase();
+  if (!q) return undefined;
+  const campuses = await db.campus.findMany({
+    where: { orgId, deletedAt: null },
+    select: { id: true, name: true, code: true },
+  });
+  const hit = campuses.find((c) => {
+    const name = c.name.trim().toLowerCase();
+    const code = c.code.trim().toLowerCase();
+    return name === q || code === q || name.includes(q) || q.includes(name);
+  });
+  return hit?.id;
+}
+
 function ageFromBirthdate(bd?: Date | null): number | null {
   if (!bd) return null;
   const now = new Date();

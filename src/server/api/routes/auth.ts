@@ -18,6 +18,7 @@ import {
   impersonatorCookieValue, readImpersonator, partnerConsoleUrl,
 } from "@/server/services/impersonation";
 import { getMemberInvite, acceptMemberInvite } from "@/server/services/member-invites";
+import { getDirectoryInvite, acceptDirectoryInvite } from "@/server/services/directory-invites";
 import { randomBytes } from "crypto";
 
 /**
@@ -439,10 +440,56 @@ export function registerAuthRoutes() {
       }
       const result = await acceptMemberInvite(
         ctx.params.token,
-        { name: optStr(ctx.body?.name), password: optStr(ctx.body?.password) },
+        {
+          name: optStr(ctx.body?.name),
+          password: optStr(ctx.body?.password),
+          birthdate: optStr(ctx.body?.birthdate),
+          weddingAnniversary: optStr(ctx.body?.weddingAnniversary),
+          phone: optStr(ctx.body?.phone),
+          address: optStr(ctx.body?.address),
+          parish: optStr(ctx.body?.parish),
+        },
         { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined },
       );
       return jsonWithCookies({ user: result.user }, [sessionCookie(result.sessionId, ctx.req)]);
+    },
+  });
+
+  // ── Public directory-join links (no account created) ─────────────────────
+  route({
+    method: "GET",
+    pattern: "auth/directory-invites/:token",
+    isPublic: true,
+    handler: async (ctx) => {
+      if (await rateLimited(`dir_invite_preview|${ctx.ip ?? "unknown"}`, 60, 5 * 60 * 1000)) {
+        return jsonOk({ valid: false, message: "Too many attempts. Try again in a few minutes." }, { status: 429 });
+      }
+      return getDirectoryInvite(ctx.params.token);
+    },
+  });
+
+  route({
+    method: "POST",
+    pattern: "auth/directory-invites/:token",
+    isPublic: true,
+    handler: async (ctx) => {
+      if (await rateLimited(`dir_invite_join|${ctx.ip ?? "unknown"}`, 10, 10 * 60 * 1000)) {
+        return jsonOk({ ok: false, message: "Too many submissions. Try again in a few minutes." }, { status: 429 });
+      }
+      const result = await acceptDirectoryInvite(
+        ctx.params.token,
+        {
+          name: optStr(ctx.body?.name),
+          email: optStr(ctx.body?.email),
+          phone: optStr(ctx.body?.phone),
+          birthdate: optStr(ctx.body?.birthdate),
+          weddingAnniversary: optStr(ctx.body?.weddingAnniversary),
+          address: optStr(ctx.body?.address),
+          parish: optStr(ctx.body?.parish),
+        },
+        { ip: ctx.ip ?? undefined, userAgent: ctx.userAgent ?? undefined },
+      );
+      return { ok: true, orgName: result.orgName, existing: result.existing };
     },
   });
 

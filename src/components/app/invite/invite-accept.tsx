@@ -25,6 +25,13 @@ interface InvitePreview {
   email?: string;
   inviterName?: string | null;
   name?: string | null;
+  prefill?: {
+    birthdate?: string;
+    weddingAnniversary?: string;
+    phone?: string;
+    address?: string;
+    parish?: string;
+  };
 }
 
 /** Strong, readable suggestion: mixed case, digits, symbol, 40+ chars. */
@@ -38,7 +45,7 @@ function suggestPassword(): string {
 
 function Card({ children }: { children: React.ReactNode }) {
   return (
-    <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-xs sm:p-8">
+    <div className="w-full max-w-lg rounded-2xl border border-border bg-surface p-6 shadow-xs sm:p-8">
       {children}
     </div>
   );
@@ -51,6 +58,11 @@ export default function InviteAccept({ token }: { token: string }) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [birthdate, setBirthdate] = useState("");
+  const [weddingAnniversary, setWeddingAnniversary] = useState("");
+  const [phone, setPhone] = useState("");
+  const [address, setAddress] = useState("");
+  const [parish, setParish] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [joinedAs, setJoinedAs] = useState<string | null>(null);
@@ -63,6 +75,13 @@ export default function InviteAccept({ token }: { token: string }) {
         if (stopped) return;
         setPreview(res);
         if (res.valid && res.name) setName(res.name);
+        if (res.valid && res.prefill) {
+          if (res.prefill.birthdate) setBirthdate(res.prefill.birthdate.slice(0, 10));
+          if (res.prefill.weddingAnniversary) setWeddingAnniversary(res.prefill.weddingAnniversary.slice(0, 10));
+          if (res.prefill.phone) setPhone(res.prefill.phone);
+          if (res.prefill.address) setAddress(res.prefill.address);
+          if (res.prefill.parish) setParish(res.prefill.parish);
+        }
       })
       .catch(() => {
         if (!stopped) setPreview({ valid: false, message: "This invite link could not be verified. Ask your administrator to send a fresh one." });
@@ -83,6 +102,11 @@ export default function InviteAccept({ token }: { token: string }) {
       await api.post<{ user?: { name?: string } }>(`/auth/invites/${encodeURIComponent(token)}`, {
         name: trimmed,
         password,
+        birthdate: birthdate || undefined,
+        weddingAnniversary: weddingAnniversary || undefined,
+        phone: phone.trim() || undefined,
+        address: address.trim() || undefined,
+        parish: parish.trim() || undefined,
       });
       setJoinedAs(trimmed);
       // Hand off to the app — the session cookie is already set.
@@ -226,6 +250,35 @@ export default function InviteAccept({ token }: { token: string }) {
             autoComplete="new-password"
             className="font-mono text-sm"
           />
+        </div>
+
+        <div className="space-y-4 rounded-xl border border-border bg-surface-sunken/40 p-4">
+          <div>
+            <p className="text-sm font-medium text-ink">A few details (optional)</p>
+            <p className="text-xs text-ink-muted">Helps your church celebrate with you and stay in touch.</p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="invite-birthday">Birthday</Label>
+              <Input id="invite-birthday" type="date" value={birthdate} onChange={(e) => setBirthdate(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="invite-anniversary">Wedding anniversary</Label>
+              <Input id="invite-anniversary" type="date" value={weddingAnniversary} onChange={(e) => setWeddingAnniversary(e.target.value)} />
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="invite-phone">Phone</Label>
+            <Input id="invite-phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+234 803 555 0199" autoComplete="tel" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="invite-address">Home address</Label>
+            <Input id="invite-address" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street, area, city" autoComplete="street-address" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="invite-parish">Parish / Branch</Label>
+            <Input id="invite-parish" value={parish} onChange={(e) => setParish(e.target.value)} placeholder="e.g. Lekki Parish" />
+          </div>
         </div>
 
         {error ? (

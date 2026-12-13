@@ -1152,17 +1152,24 @@ function ManageRolesDialog({ member, roles, onClose }: { member: MemberRow; role
 }
 
 function AddUserDialog({ roles, onClose, onCreated, onRefresh }: { roles: AccessRole[]; onClose: () => void; onCreated: () => void; onRefresh?: () => void }) {
-  const [mode, setMode] = useState<"existing" | "new" | "invite">("existing");
+  const [mode, setMode] = useState<"existing" | "new" | "invite" | "directory">("existing");
   const [personSearch, setPersonSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [personId, setPersonId] = useState<string | null>(null);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
+  const [birthdate, setBirthdate] = useState(""); // yyyy-mm-dd
+  const [weddingAnniversary, setWeddingAnniversary] = useState(""); // yyyy-mm-dd
+  const [phone, setPhone] = useState("");
+  const [address, setAddress] = useState("");
+  const [parish, setParish] = useState("");
   const [password, setPassword] = useState(randomPassword());
   const [roleIds, setRoleIds] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState(false);
   const [inviteResult, setInviteResult] = useState<{ link: string; delivered: boolean } | null>(null);
+  const [joinResult, setJoinResult] = useState<{ link: string } | null>(null);
+  const [joinLabel, setJoinLabel] = useState("");
   useEffect(() => { const t = setTimeout(() => setDebounced(personSearch), 300); return () => clearTimeout(t); }, [personSearch]);
   const peopleQ = useApiQuery<Paged<PersonListItem>>(["admin", "person-search", debounced], `/people${qs({ search: debounced, pageSize: 8 })}`,
     { enabled: mode === "existing" && debounced.trim().length >= 2 });
@@ -1170,10 +1177,32 @@ function AddUserDialog({ roles, onClose, onCreated, onRefresh }: { roles: Access
   async function submit() {
     setPending(true);
     try {
+      if (mode === "directory") {
+        // Shareable, not email-targeted: one link posted in a WhatsApp group
+        // or bulletin. Visitors add themselves to People (as guests) — no
+        // portal account, membership, or password is created.
+        const r = await api.post<{ link: string; expiresAt: string | null }>("/admin/members/directory-invites", {
+          label: joinLabel.trim() || undefined,
+        });
+        setJoinResult({ link: r.link });
+        toast.success("Join link ready — copy and share it.");
+        onRefresh?.();
+        return;
+      }
       if (mode === "invite") {
         // Email invite: the invitee opens the one-time link and registers
         // themselves (name + password they choose); roles apply on accept.
-        const r = await api.post<{ link: string; delivered: boolean }>("/admin/members/invites", { email, roleIds: [...roleIds] });
+        // Optional profile fields are forwarded so the invitee can complete them
+        // during their one-time registration.
+        const r = await api.post<{ link: string; delivered: boolean }>("/admin/members/invites", { 
+          email, 
+          roleIds: [...roleIds],
+          birthdate: birthdate.trim() || undefined,
+          weddingAnniversary: weddingAnniversary.trim() || undefined,
+          phone: phone.trim() || undefined,
+          address: address.trim() || undefined,
+          parish: parish.trim() || undefined,
+        });
         setInviteResult({ link: r.link, delivered: r.delivered });
         toast.success(r.delivered ? `Invite emailed to ${email}.` : "Invite created — copy the link below.");
         // Stay OPEN on purpose: the result panel holds the copyable link
@@ -1187,18 +1216,34 @@ function AddUserDialog({ roles, onClose, onCreated, onRefresh }: { roles: Access
       toast.success("Account created — share the temporary password securely."); onCreated();
     } catch (err) { toast.error(errMsg(err)); } finally { setPending(false); }
   }
-  const valid = mode === "invite"
-    ? email.trim().includes("@") && email.trim().length > 5
-    : email.trim().length > 3 && password.length >= 8 && (mode === "existing" ? !!personId : !!firstName.trim());
+  const valid = mode === "directory"
+    ? true
+    : mode === "invite"
+      ? email.trim().includes("@") && email.trim().length > 5
+      : email.trim().length > 3 && password.length >= 8 && (mode === "existing" ? !!personId : !!firstName.trim());
   const candidates = peopleQ.data?.items ?? [];
   const selectedPerson = candidates.find((p) => p.id === personId);
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto scroll-slim sm:max-w-lg">
-        <DialogHeader><DialogTitle>Add a member account</DialogTitle><DialogDescription>Create sign-in access directly, or invite someone by email to register themselves. Roles are assigned either way.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Add a member account</DialogTitle><DialogDescription>Create sign-in access directly, invite someone by email to register themselves, or share a public link that adds people to the directory.</DialogDescription></DialogHeader>
         <div className="space-y-4">
-          {inviteResult ? (
+          {joinResult ? (
+            <div className="space-y-3">
+              <Badge variant="outline" className="border-transparent bg-success-bg text-success">
+                Join link ready
+              </Badge>
+              <p className="text-sm text-ink">
+                Share this link in a WhatsApp group, bulletin, or flyer. Anyone who opens it can add their details to your People directory — no account is created.
+              </p>
+              <code className="block break-all rounded-lg border border-border bg-surface-sunken p-3 text-xs text-ink">{joinResult.link}</code>
+              <p className="text-xs text-ink-muted">Anyone with the link can submit. Generate a new link and revoke this one if it spreads too far.</p>
+              <Button variant="outline" onClick={() => { void navigator.clipboard.writeText(joinResult.link); toast.success("Join link copied."); }}>
+                <Copy className="h-4 w-4" aria-hidden /> Copy join link
+              </Button>
+            </div>
+          ) : inviteResult ? (
             <div className="space-y-3">
               <Badge variant="outline" className={cn("border-transparent", inviteResult.delivered ? "bg-success-bg text-success" : "bg-warning-bg text-warning")}>
                 {inviteResult.delivered ? "Invite emailed" : "Email not configured — copy the link"}
@@ -1214,15 +1259,50 @@ function AddUserDialog({ roles, onClose, onCreated, onRefresh }: { roles: Access
             </div>
           ) : (
             <>
-              <RadioGroup value={mode} onValueChange={(v) => { setMode(v as "existing" | "new" | "invite"); setInviteResult(null); }} className="flex flex-wrap gap-4">
+              <RadioGroup value={mode} onValueChange={(v) => { setMode(v as "existing" | "new" | "invite" | "directory"); setInviteResult(null); setJoinResult(null); }} className="flex flex-wrap gap-4">
                 <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="existing" /> Link existing person</label>
                 <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="new" /> Create new person</label>
                 <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="invite" /> Invite by email</label>
+                <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="directory" /> Share a join link</label>
               </RadioGroup>
-              {mode === "invite" ? (
-                <p className="rounded-lg border border-border bg-surface-sunken px-3 py-2 text-xs text-ink-muted">
-                  We&apos;ll email a one-time registration link. They fill in their name and choose a password — everything else on the profile can wait.
-                </p>
+              {mode === "directory" ? (
+                <div className="space-y-3">
+                  <p className="rounded-lg border border-border bg-surface-sunken px-3 py-2 text-xs text-ink-muted">
+                    A public link you can post in a church WhatsApp group, bulletin, or flyer. Members add their own details (name, phone, birthday, anniversary, address, parish) straight into your People directory. <span className="font-medium text-ink">No portal account is created.</span>
+                  </p>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="join-label">Label <span className="text-ink-muted">(optional — for your reference)</span></Label>
+                    <Input id="join-label" value={joinLabel} onChange={(e) => setJoinLabel(e.target.value)} placeholder="e.g. WhatsApp group — December" maxLength={80} />
+                  </div>
+                </div>
+              ) : mode === "invite" ? (
+                <div className="space-y-3">
+                  <p className="rounded-lg border border-border bg-surface-sunken px-3 py-2 text-xs text-ink-muted">
+                    We&apos;ll email a one-time registration link. They fill in their name and choose a password; anything you add below is pre-filled for them (and they can edit it).
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="invite-birthday">Birthday <span className="text-ink-muted">(optional)</span></Label>
+                      <Input id="invite-birthday" type="date" value={birthdate} onChange={(e) => setBirthdate(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="invite-anniversary">Wedding anniversary <span className="text-ink-muted">(optional)</span></Label>
+                      <Input id="invite-anniversary" type="date" value={weddingAnniversary} onChange={(e) => setWeddingAnniversary(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="invite-phone">Phone <span className="text-ink-muted">(optional)</span></Label>
+                    <Input id="invite-phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+234 803 555 0199" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="invite-address">Home address <span className="text-ink-muted">(optional)</span></Label>
+                    <Input id="invite-address" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street, area, city" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="invite-parish">Parish / Branch <span className="text-ink-muted">(optional)</span></Label>
+                    <Input id="invite-parish" value={parish} onChange={(e) => setParish(e.target.value)} placeholder="e.g. Lekki Parish" />
+                  </div>
+                </div>
               ) : mode === "existing" ? (
                 <div className="space-y-2">
                   <Label htmlFor="member-person-search">Find the person</Label>
@@ -1249,29 +1329,37 @@ function AddUserDialog({ roles, onClose, onCreated, onRefresh }: { roles: Access
                   <div className="space-y-1.5"><Label htmlFor="new-user-last">Last name</Label><Input id="new-user-last" value={lastName} onChange={(e) => setLastName(e.target.value)} /></div>
                 </div>
               )}
-              <div className="space-y-1.5"><Label htmlFor="new-user-email">Sign-in email</Label><Input id="new-user-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@church.org" /></div>
-              {mode !== "invite" ? (
+              {mode !== "directory" ? (
+                <div className="space-y-1.5"><Label htmlFor="new-user-email">Sign-in email</Label><Input id="new-user-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@church.org" /></div>
+              ) : null}
+              {mode !== "invite" && mode !== "directory" ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="new-user-pw">Temporary password</Label>
                   <div className="flex gap-2"><Input id="new-user-pw" value={password} onChange={(e) => setPassword(e.target.value)} className="font-mono text-xs" /><Button type="button" variant="outline" size="sm" onClick={() => setPassword(randomPassword())}>Generate</Button></div>
                   <p className="text-xs text-ink-muted">Minimum 8 characters. Share it over a secure channel.</p>
                 </div>
               ) : null}
-              <div className="space-y-1.5">
-                <Label>Roles ({roleIds.size} selected)</Label>
-                <RoleCheckList roles={roles} selected={roleIds} onToggle={toggleRole} />
-                {[...roleIds].some((id) => roles.find((r) => r.id === id)?.key === "owner") ? <p className="text-xs text-warning">Careful: Owner grants full access, including role management.</p> : null}
-              </div>
+              {mode !== "directory" ? (
+                <div className="space-y-1.5">
+                  <Label>Roles ({roleIds.size} selected)</Label>
+                  <RoleCheckList roles={roles} selected={roleIds} onToggle={toggleRole} />
+                  {[...roleIds].some((id) => roles.find((r) => r.id === id)?.key === "owner") ? <p className="text-xs text-warning">Careful: Owner grants full access, including role management.</p> : null}
+                </div>
+              ) : null}
             </>
           )}
         </div>
         <DialogFooter>
-          {inviteResult ? (
+          {inviteResult || joinResult ? (
             <Button onClick={onClose}>Done</Button>
           ) : (
             <>
               <Button variant="outline" onClick={onClose}>Cancel</Button>
-              <Button disabled={!valid || pending} onClick={submit}>{pending ? (mode === "invite" ? "Sending…" : "Creating…") : mode === "invite" ? "Send invite" : "Create account"}</Button>
+              <Button disabled={!valid || pending} onClick={submit}>
+                {pending
+                  ? (mode === "invite" ? "Sending…" : mode === "directory" ? "Creating link…" : "Creating…")
+                  : (mode === "invite" ? "Send invite" : mode === "directory" ? "Generate link" : "Create account")}
+              </Button>
             </>
           )}
         </DialogFooter>

@@ -8,6 +8,7 @@ import {
 } from "@/server/auth";
 import { deliverEmail } from "@/server/services/integrations";
 import { rateLimitedDb } from "@/server/services/rate-limit-db";
+import { resolveCampusIdByName } from "@/server/services/people";
 
 /**
  * Invite people to a tenant BY EMAIL.
@@ -31,6 +32,86 @@ type Meta = { ip?: string; userAgent?: string };
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
+
+/**
+ * Optional profile fields an admin can pre-fill when sending an email invite.
+ * Stored in Organization.settings keyed by the token hash until acceptance
+ * (no schema migration; only the token hash is stored, never the raw token).
+ */
+export interface InvitePrefill {
+  birthdate?: string; // yyyy-mm-dd
+  weddingAnniversary?: string; // yyyy-mm-dd
+  phone?: string;
+  address?: string;
+  parish?: string;
+}
+
+const PREFILL_KEY = "memberInvitePrefill";
+/** Drop prefill entries older than the invite TTL plus a small grace window. */
+const PREFILL_MAX_AGE_MS = INVITE_TTL_MS + 24 * 3600 * 1000;
+
+type PrefillMap = Record<string, InvitePrefill & { at: string }>;
+
+function hasPrefill(p?: InvitePrefill | null): boolean {
+  if (!p) return false;
+  return Boolean(p.birthdate || p.weddingAnniversary || p.phone || p.address || p.parish);
+}
+
+function parseSettings(raw: string | null): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function savePrefill(orgId: string, tokenHash: string, prefill: InvitePrefill) {
+  if (!hasPrefill(prefill)) return;
+  const org = await db.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
+  if (!org) return;
+  const settings = parseSettings(org.settings);
+  const map: PrefillMap = (settings[PREFILL_KEY] && typeof settings[PREFILL_KEY] === "object")
+    ? settings[PREFILL_KEY] as PrefillMap
+    : {};
+  // Prune stale entries so the blob stays bounded.
+  const cutoff = Date.now() - PREFILL_MAX_AGE_MS;
+  for (const [k, v] of Object.entries(map)) {
+    if (!v?.at || new Date(v.at).getTime() < cutoff) delete map[k];
+  }
+  map[tokenHash] = {
+    birthdate: prefill.birthdate?.trim() || undefined,
+    weddingAnniversary: prefill.weddingAnniversary?.trim() || undefined,
+    phone: prefill.phone?.trim() || undefined,
+    address: prefill.address?.trim() || undefined,
+    parish: prefill.parish?.trim() || undefined,
+    at: new Date().toISOString(),
+  };
+  settings[PREFILL_KEY] = map;
+  await db.organization.update({ where: { id: orgId }, data: { settings: JSON.stringify(settings) } });
+}
+
+async function loadPrefill(orgId: string, tokenHash: string): Promise<InvitePrefill | null> {
+  const org = await db.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
+  if (!org) return null;
+  const settings = parseSettings(org.settings);
+  const map = settings[PREFILL_KEY];
+  if (!map || typeof map !== "object") return null;
+  return (map as PrefillMap)[tokenHash] ?? null;
+}
+
+async function clearPrefill(orgId: string, tokenHash: string) {
+  const org = await db.organization.findUnique({ where: { id: orgId }, select: { settings: true } });
+  if (!org) return;
+  const settings = parseSettings(org.settings);
+  const map = settings[PREFILL_KEY];
+  if (!map || typeof map !== "object") return;
+  if (!(tokenHash in (map as PrefillMap))) return;
+  delete (map as PrefillMap)[tokenHash];
+  settings[PREFILL_KEY] = map;
+  await db.organization.update({ where: { id: orgId }, data: { settings: JSON.stringify(settings) } });
+}
 
 function requireManage(user: SessionUser) {
   if (!can(user, "admin.manage")) {
@@ -65,7 +146,7 @@ export interface MemberInviteResult {
  */
 export async function createMemberInvite(
   user: SessionUser,
-  input: { email?: string; roleIds?: unknown },
+  input: { email?: string; roleIds?: unknown; prefill?: InvitePrefill },
   meta: Meta,
   origin: string,
 ): Promise<MemberInviteResult> {
@@ -148,6 +229,8 @@ export async function createMemberInvite(
     where: { userId, purpose: `member_invite|${user.orgId}`, usedAt: null },
   });
   const token = await createPurposeToken(userId, `member_invite|${user.orgId}`, INVITE_TTL_MS);
+  // Pre-fill the invitee's registration form with any details the admin typed.
+  await savePrefill(user.orgId, sha256(token), input.prefill ?? {});
   const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
   const link = `${origin}/invite/${token}`;
 
@@ -214,6 +297,8 @@ export interface MemberInvitePreview {
   email?: string;
   inviterName?: string | null;
   name?: string | null;
+  /** Admin pre-filled profile fields (the invitee can edit them). */
+  prefill?: InvitePrefill;
 }
 
 /** Public preview for the accept page — reveals nothing beyond what the
@@ -244,12 +329,22 @@ export async function getMemberInvite(token: string): Promise<MemberInvitePrevie
     const inviter = await db.user.findUnique({ where: { id: membership.invitedBy }, select: { name: true, email: true } });
     inviterName = inviter?.name ?? inviter?.email ?? null;
   }
+  const prefill = await loadPrefill(orgId, sha256(token));
   return {
     valid: true,
     orgName: membership.org.name,
     email: record.user.email,
     inviterName,
     name: record.user.name,
+    prefill: hasPrefill(prefill)
+      ? {
+          birthdate: prefill?.birthdate,
+          weddingAnniversary: prefill?.weddingAnniversary,
+          phone: prefill?.phone,
+          address: prefill?.address,
+          parish: prefill?.parish,
+        }
+      : undefined,
   };
 }
 
@@ -260,7 +355,15 @@ export async function getMemberInvite(token: string): Promise<MemberInvitePrevie
  */
 export async function acceptMemberInvite(
   token: string,
-  input: { name?: string; password?: string },
+  input: { 
+    name?: string; 
+    password?: string;
+    birthdate?: string; // yyyy-mm-dd
+    weddingAnniversary?: string; // yyyy-mm-dd
+    phone?: string;
+    address?: string;
+    parish?: string;
+  },
   meta: Meta,
 ): Promise<{ sessionId: string; user: SessionUser }> {
   const name = String(input?.name ?? "").trim().replace(/\s+/g, " ");
@@ -280,29 +383,99 @@ export async function acceptMemberInvite(
   const [firstName, ...rest] = name.split(" ");
   const lastName = rest.join(" ");
 
+  // Merge any admin pre-filled profile fields with what the invitee typed.
+  // The prefill is stored (hashed) against this token until acceptance and is
+  // removed once the invite is consumed.
+  const prefill = await loadPrefill(orgId, sha256(token));
+  const birthdate = input.birthdate?.trim() || prefill?.birthdate || undefined;
+  const weddingAnniversary = input.weddingAnniversary?.trim() || prefill?.weddingAnniversary || undefined;
+  const phone = input.phone?.trim() || prefill?.phone || undefined;
+  const address = input.address?.trim() || prefill?.address || undefined;
+  const parish = input.parish?.trim() || prefill?.parish || undefined;
+  const homeCampusId = parish ? await resolveCampusIdByName(orgId, parish) : undefined;
+
   // Person: link the directory record the admin already had (matched at
   // invite time by email), or create a minimal one now that names are known.
   let personId = membership.personId;
   if (!personId) {
     const existingPerson = await db.person.findFirst({
       where: { orgId, email: record.user.email },
-      select: { id: true },
+      select: { id: true, custom: true },
     });
-    if (existingPerson) {
-      personId = existingPerson.id;
-    } else {
-      const person = await db.person.create({
-        data: {
-          orgId,
-          firstName,
-          lastName,
-          email: record.user.email,
-          status: "active",
-          lifecycleStage: "guest",
-        },
-      });
-      personId = person.id;
+    if (existingPerson) personId = existingPerson.id;
+  }
+
+  if (personId) {
+    // Update any profile details the admin or invitee provided.
+    const existing = await db.person.findUnique({
+      where: { id: personId },
+      select: { custom: true, directoryPrivacy: true },
+    });
+    const custom: Record<string, unknown> = {};
+    if (existing?.custom) {
+      try {
+        const parsed = JSON.parse(existing.custom);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) Object.assign(custom, parsed);
+      } catch {
+        /* ignore malformed legacy JSON */
+      }
     }
+    if (address) custom.address = address;
+    if (parish) custom.parish = parish;
+
+    // Merge opt-ins rather than replacing them, so previous choices survive.
+    let privacy: Record<string, unknown> = {};
+    if (existing?.directoryPrivacy) {
+      try {
+        const parsed = JSON.parse(existing.directoryPrivacy);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) privacy = parsed;
+      } catch {
+        /* ignore malformed legacy JSON */
+      }
+    }
+    if (birthdate) privacy.birthday = true;
+    if (weddingAnniversary) privacy.anniversary = true;
+    if (phone) privacy.phone = true;
+    if (address) privacy.address = true;
+
+    await db.person.update({
+      where: { id: personId },
+      data: {
+        ...(birthdate ? { birthdate: new Date(birthdate) } : {}),
+        ...(weddingAnniversary ? { weddingAnniversary: new Date(weddingAnniversary) } : {}),
+        ...(phone ? { phone } : {}),
+        ...(Object.keys(custom).length > 0 ? { custom: JSON.stringify(custom) } : {}),
+        ...(homeCampusId ? { homeCampusId } : {}),
+        directoryPrivacy: JSON.stringify(privacy),
+      },
+    });
+  } else {
+    const custom: Record<string, unknown> = {};
+    if (address) custom.address = address;
+    if (parish) custom.parish = parish;
+    const privacy: Record<string, unknown> = {};
+    if (birthdate) privacy.birthday = true;
+    if (weddingAnniversary) privacy.anniversary = true;
+    if (phone) privacy.phone = true;
+    if (address) privacy.address = true;
+    const person = await db.person.create({
+      data: {
+        orgId,
+        firstName,
+        lastName,
+        email: record.user.email,
+        status: "active",
+        lifecycleStage: "guest",
+        // Optional profile fields from the invite.
+        ...(birthdate ? { birthdate: new Date(birthdate) } : {}),
+        ...(weddingAnniversary ? { weddingAnniversary: new Date(weddingAnniversary) } : {}),
+        ...(phone ? { phone } : {}),
+        ...(Object.keys(custom).length > 0 ? { custom: JSON.stringify(custom) } : {}),
+        ...(homeCampusId ? { homeCampusId } : {}),
+        ...(Object.keys(privacy).length > 0 ? { directoryPrivacy: JSON.stringify(privacy) } : {}),
+      },
+    });
+    personId = person.id;
   }
 
   await db.$transaction([
@@ -321,6 +494,9 @@ export async function acceptMemberInvite(
       data: { status: "active", personId, joinedAt: new Date() },
     }),
   ]);
+
+  // The token is single-use; drop any pre-filled profile data we kept for it.
+  await clearPrefill(orgId, sha256(token));
 
   await audit({
     orgId,
