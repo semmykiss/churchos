@@ -655,7 +655,7 @@ export async function renderGreetingCard(
     // church logo badge (falls back to a simple monogram tile)
     logoData
       ? h("div", { style: { ...center, width: 104, height: 104, borderRadius: 26, background: "#ffffff", padding: 10, marginBottom: 22 } },
-          h("img", { src: logoData, width: "84", height: "84", style: { objectFit: "contain" } }))
+          h("img", { src: logoData, alt: orgName, style: { width: 84, height: 84, objectFit: "contain" } }))
       : h("div", { style: { ...center, width: 104, height: 104, borderRadius: 52, background: "rgba(255,255,255,0.10)", marginBottom: 22 },
           children: orgName.charAt(0) }),
 
